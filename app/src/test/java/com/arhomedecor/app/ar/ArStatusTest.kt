@@ -32,6 +32,23 @@ class ArStatusTest {
     }
 
     @Test
+    fun fewFeaturesWarningComesBeforeNoticesWhileTracking() {
+        val status = tracking.copy(floors = 1, fewFeatures = true, notice = PROBLEM_MARKED_NOTICE)
+        assertEquals(FEW_FEATURES_HINT, hintFor(status, 50))
+        // Once lost, the tracking hint takes over.
+        val lost = status.copy(tracking = TrackingState.PAUSED, failureReason = TrackingFailureReason.INSUFFICIENT_FEATURES, notice = null)
+        assertEquals("Point at a surface with more detail or texture.", hintFor(lost, 50))
+    }
+
+    @Test
+    fun noFewFeaturesWarningBeforeAnythingIsFound() {
+        // ARCore tracks few points while building its first map; nothing would be lost yet.
+        val start = tracking.copy(floors = 0, fewFeatures = true)
+        assertEquals("Slowly move the phone while pointing at the floor.", hintFor(start, 50))
+        assertEquals(FEW_FEATURES_HINT, hintFor(start.copy(markedWalls = 1), 50))
+    }
+
+    @Test
     fun mapOnHoldTellsTheUserHowToRecover() {
         val status = tracking.copy(floors = 0, mapOnHold = true)
         assertEquals(MAP_ON_HOLD_HINT, hintFor(status, 50))

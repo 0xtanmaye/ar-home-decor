@@ -49,6 +49,8 @@ data class ArStatus(
      * the camera sees an already-scanned area.
      */
     val mapOnHold: Boolean = false,
+    /** Tracking, but with almost no detail in view: it may soon be lost (see [FewFeaturesWarning]). */
+    val fewFeatures: Boolean = false,
     /** Debuggable build: sessions are recorded, and problems can be marked in them. */
     val devTools: Boolean = false,
     /** Seconds recorded so far, or null when not recording. */
@@ -66,6 +68,8 @@ const val MAP_ON_HOLD_HINT =
 
 const val MAP_RESET_NOTICE = "Tracking was reset, so detected surfaces were cleared. Scan the floor again."
 const val PLAYBACK_FINISHED_NOTICE = "Playback finished."
+const val FEW_FEATURES_HINT =
+    "Little detail in view: tracking may be lost. Include a corner, an edge or some furniture."
 const val WALL_TAPS_TOO_CLOSE_NOTICE = "Those points are too close together. Tap further along the wall."
 const val PROBLEM_MARKED_NOTICE = "Problem marked. This session's recording will be kept."
 const val PROBLEM_MARKED_IN_PLAYBACK_NOTICE = "A problem was marked here."
@@ -100,6 +104,11 @@ fun trackingLabel(status: ArStatus): String = when (status.tracking) {
 /** The single instruction shown to the user for the current state. */
 fun hintFor(status: ArStatus, cubeEdgeCentimetres: Int): String {
     status.error?.let { return it }
+    // Before notices: a few seconds' notice could hide it until tracking is gone. Only once
+    // something has been found, which losing tracking would put on hold: at the start, ARCore
+    // tracks few points while it builds its first map, and the start hints say what to do.
+    val foundSomething = status.floors + status.raisedSurfaces + status.walls + status.markedWalls > 0
+    if (status.tracking == TrackingState.TRACKING && status.fewFeatures && foundSomething) return FEW_FEATURES_HINT
     status.notice?.let { return it }
     if (status.tracking == TrackingState.TRACKING && status.mapOnHold) return MAP_ON_HOLD_HINT
     if (status.tracking != TrackingState.TRACKING) {

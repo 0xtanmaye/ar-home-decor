@@ -97,6 +97,13 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
     private var wallProbeResult: FloorDepthProbe.Result? = null
     private val wallCorrections = HashMap<ManualWall, WallCorrection>()
     private var lastWallDepthTimestamp = -1L
+
+    // Feature points ARCore tracked in each frame since the last stats line (see countFeaturePoints).
+    private var featurePointsTotal = 0L
+    private var featurePointsMin = Int.MAX_VALUE
+    private var featureFrames = 0
+    private var featurePointsLastFrame = 0
+    private val fewFeaturesWarning = FewFeaturesWarning()
     private var lastStatusNanos = 0L
     private var lastLogNanos = 0L
     private val status = MutableStateFlow(ArStatus())
@@ -329,6 +336,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
             walls = walls,
         )
         renderer.render(activeSession, frame, frameTimeNanos, content)
+        countFeaturePoints(frame, camera, frameTimeNanos)
         logTrackingEvents(camera, frameTimeNanos)
 
         fpsCounter.onFrame(frameTimeNanos)
@@ -462,7 +470,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
         val state = camera.trackingState
         val reason = camera.trackingFailureReason
         if (state != lastTrackingState || reason != lastFailureReason) {
-            Log.i(EVENT_TAG, "tracking $lastTrackingState/$lastFailureReason -> $state/$reason")
+            Log.i(EVENT_TAG, "tracking $lastTrackingState/$lastFailureReason -> $state/$reason featurePoints=$featurePointsLastFrame")
             lastTrackingState = state
             lastFailureReason = reason
         }
@@ -557,6 +565,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
                 wallFitInliers = wallProbeResult?.inlierFraction,
                 notice = notice?.takeIf { frameTimeNanos - noticeNanos < NOTICE_DURATION_NANOS },
                 mapOnHold = mapOnHold,
+                fewFeatures = fewFeaturesWarning.active,
                 recordingSeconds = recorder.recordingName?.let {
                     ((frameTimeNanos - recordingStartNanos) / 1_000_000_000L).toInt()
                 },
@@ -586,6 +595,8 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
                     "wallFitSamples=${wallProbeResult?.samples ?: 0} " +
                     "wallFitInliers=${wallProbeResult?.let { String.format(Locale.US, "%.2f", it.inlierFraction) } ?: "none"} " +
                     "cube=${s.cubeDistanceMetres?.let { String.format(Locale.US, "%.3f", it) } ?: "none"} " +
+                    "featurePoints=${if (featureFrames > 0) featurePointsTotal / featureFrames else 0}/" +
+                    "${if (featureFrames > 0) featurePointsMin else 0} " +
                     "cpuMsAvg=${String.format(Locale.US, "%.1f", frameCpuNanosTotal / 1e6 / maxOf(framesTimed, 1))} " +
                     "cpuMsMax=${String.format(Locale.US, "%.1f", frameCpuNanosMax / 1e6)} " +
                     "${renderer.depth.takeTimingSummary()} ${renderer.takeRawDepthSummary()} " +
@@ -600,6 +611,29 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
             frameCpuNanosTotal = 0L
             frameCpuNanosMax = 0L
             framesTimed = 0
+            featurePointsTotal = 0L
+            featurePointsMin = Int.MAX_VALUE
+            featureFrames = 0
+        }
+    }
+
+    /** Feature points ARCore is tracking in this frame: few means it may soon lose its place. */
+    private fun countFeaturePoints(frame: Frame, camera: Camera, frameTimeNanos: Long) {
+        val tracking = camera.trackingState == TrackingState.TRACKING
+        val count = if (tracking) frame.acquirePointCloud().use { it.points.remaining() / 4 } else 0
+        featurePointsLastFrame = count
+        if (tracking) {
+            featurePointsTotal += count
+            featurePointsMin = minOf(featurePointsMin, count)
+            featureFrames++
+        }
+        if (fewFeaturesWarning.update(count, tracking, frameTimeNanos)) {
+            val change = when {
+                fewFeaturesWarning.active -> "on"
+                tracking -> "off"
+                else -> "off (tracking lost)"
+            }
+            Log.i(EVENT_TAG, "few features warning $change featurePoints=$count")
         }
     }
 
