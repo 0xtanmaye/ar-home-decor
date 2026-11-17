@@ -26,9 +26,9 @@ Walls without texture can't be detected automatically yet, so they are marked by
 1. Scan the floor first, including the area right in front of the wall.
 2. Tap **Mark wall** at the bottom of the screen.
 3. Tap the floor **exactly where it meets the wall** (on the line at the base of the wall or skirting board). A small pink marker appears.
-4. Tap a second point along the same base line, at least 20 cm away. The further apart the two taps, the more accurate the wall's direction; aim for 1 m or more.
+4. Tap a second point along the same base line, at least 20 cm away. The further apart the two taps, the more accurate the wall's direction; aim for 1 m or more. Taps 35 cm apart can leave the wall turned by several degrees, which puts it 20 cm or more off a few metres along.
 5. The wall appears as a pink grid from the floor to the ceiling (or 2.8 m). With depth on, it's trimmed where the real wall ends and hidden behind furniture in front of it.
-6. **Wall fit** shows how far the marked wall is from the real wall measured by depth (within ±3 cm is good). **Clear walls** removes all marked walls.
+6. Hold the base of the wall in view for a second or two: once measured depth agrees on where the wall is, the marked wall moves onto it (by up to 25 cm; its direction stays as tapped). **Wall fit** shows how far the marked wall is from the real wall measured by depth (within ±3 cm is good). **Clear walls** removes all marked walls.
 
 Tip: tap from 1–2 m away, looking at the base of the wall at an angle rather than straight down.
 

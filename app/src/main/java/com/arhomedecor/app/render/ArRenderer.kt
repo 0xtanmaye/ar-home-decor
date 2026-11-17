@@ -64,6 +64,9 @@ class ArRenderer(
     /** Measured (raw) depth points, which build up where each surface really extends. */
     private val rawDepth = RawDepthPoints()
 
+    /** The latest measured depth points (see [RawDepthPoints.imageTimestamp] for when they change). */
+    val measuredDepth: RawDepthPoints get() = rawDepth
+
     /** Raw depth and coverage figures since the last call, for the stats log. */
     fun takeRawDepthSummary(): String = "${rawDepth.takeSummary()} ${planeRenderer.takeCoverageSummary()}"
 

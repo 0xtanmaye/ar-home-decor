@@ -41,7 +41,9 @@ class RawDepthPoints {
     private val normals = DepthNormalEstimator()
     private val normal = FloatArray(3)
 
-    private var lastImageTimestamp = -1L
+    /** Timestamp of the image [points] came from: it changes with each new measurement. */
+    var imageTimestamp = -1L
+        private set
 
     // For the log: how many new images arrived, what share of their pixels was kept, and for
     // what share of those the orientation could be estimated and was steep.
@@ -71,8 +73,8 @@ class RawDepthPoints {
             return false // depth is disabled for this session
         }
         depthImage.use { depth ->
-            if (depth.timestamp == lastImageTimestamp) return false
-            lastImageTimestamp = depth.timestamp
+            if (depth.timestamp == imageTimestamp) return false
+            imageTimestamp = depth.timestamp
             val startNanos = System.nanoTime()
             val confidenceImage = try {
                 frame.acquireRawDepthConfidenceImage()

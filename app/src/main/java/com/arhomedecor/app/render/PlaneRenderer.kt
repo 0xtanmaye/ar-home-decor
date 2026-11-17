@@ -214,7 +214,7 @@ class PlaneRenderer(
         val markedWallPlanes = manualWalls
             .filter { it.anchor.trackingState == TrackingState.TRACKING }
             .map { wall ->
-                val pose = wall.anchor.pose
+                val pose = wall.pose()
                 WallPlaneWorld(pose.translation, pose.rotateVector(wall.normal), pose.rotateVector(wall.alongWall), wall.outline[0], wall.outline[2])
             }
         var onMarkedWalls = 0
@@ -352,7 +352,7 @@ class PlaneRenderer(
                 if (!updateGeometry(wall.outline, 0f, wall.alongWall, UP, feather, mesh, PlaneKind.WALL, OUTLINE_GRID)) continue
                 mesh.builtForDepth = depthAvailable
             }
-            show(mesh, wall.anchor.pose)
+            show(mesh, wall.pose())
             bindInputs(mesh, null, nowNanos)
             visible += wall
             marked++

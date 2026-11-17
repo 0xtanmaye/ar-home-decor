@@ -424,7 +424,8 @@ against and how much of it measured depth has confirmed), `ArSurfaces` (once a s
 and raised surface: its height, confirmed area and extent; how much of its grid lies inside
 ARCore's outline or in the margin beyond it, how much measured depth confirmed or refuted, and
 how much of what is on screen is drawn although this frame's depth sees something lower there),
-`ArRecording`.
+`ArWalls` (each marked wall's fit from measured depth, a few times a second, and when it was moved
+onto the real wall), `ArRecording`.
 
 ### Publishing a test build for the team
 

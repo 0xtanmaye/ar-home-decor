@@ -1,6 +1,7 @@
 package com.arhomedecor.app.render
 
 import com.google.ar.core.Anchor
+import com.google.ar.core.Pose
 import kotlin.math.hypot
 
 /** World up. ARCore's world Y axis is aligned with gravity. */
@@ -16,13 +17,26 @@ internal const val MIN_WALL_TAP_DISTANCE_METRES = 0.2f
  * its local axes started out equal to the world axes; ARCore later adjusts its pose as the map
  * is refined. [alongWall] and [normal] are horizontal unit vectors in that local frame.
  * [outline] is the wall rectangle as (u, v) pairs: u metres along the wall, v metres up.
+ *
+ * Taps give the wall's direction well, but where it stands only to within several centimetres
+ * (a fingertip on a line metres away), so [depthCorrectionMetres] moves it along its normal to
+ * where measured depth sees it (see WallCorrection).
  */
 class ManualWall(
     val anchor: Anchor,
     val alongWall: FloatArray,
     val normal: FloatArray,
     val outline: FloatArray,
-)
+) {
+    /** How far the wall has been moved along its [normal] (towards the viewer) from the taps. */
+    var depthCorrectionMetres = 0f
+
+    /** The wall's frame: the anchor's, moved by [depthCorrectionMetres] along the normal. */
+    fun pose(): Pose {
+        val c = depthCorrectionMetres
+        return anchor.pose.compose(Pose.makeTranslation(normal[0] * c, normal[1] * c, normal[2] * c))
+    }
+}
 
 internal class WallGeometry(
     val midpoint: FloatArray,

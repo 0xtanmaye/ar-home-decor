@@ -95,6 +95,8 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
     private var floorProbeResult: FloorDepthProbe.Result? = null
     private val wallProbe = WallDepthProbe()
     private var wallProbeResult: FloorDepthProbe.Result? = null
+    private val wallCorrections = HashMap<ManualWall, WallCorrection>()
+    private var lastWallDepthTimestamp = -1L
     private var lastStatusNanos = 0L
     private var lastLogNanos = 0L
     private val status = MutableStateFlow(ArStatus())
@@ -440,6 +442,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
     private fun clearWalls() {
         walls.forEach { it.anchor.detach() }
         walls.clear()
+        wallCorrections.clear()
         wallStartAnchor?.detach()
         wallStartAnchor = null
         wallProbeResult = null
@@ -524,13 +527,8 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
             floorProbeResult = floorY?.let {
                 floorProbe.measure(frame, camera, renderer.depth, it, viewportWidth, viewportHeight)
             }
-            val trackedWalls = walls.filter { it.anchor.trackingState == TrackingState.TRACKING }
-            wallProbeResult = if (isTracking) {
-                wallProbe.measure(frame, camera, renderer.depth, trackedWalls, viewportWidth, viewportHeight)
-            } else {
-                null
-            }
         }
+        measureWalls(camera)
         val cubeDistance = cubeAnchor?.takeIf { camera.trackingState == TrackingState.TRACKING }?.let { anchor ->
             val a = anchor.pose
             val c = camera.pose
@@ -605,6 +603,43 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
         }
     }
 
+    /**
+     * Measures marked walls against measured depth once per new measurement, for the panel's wall
+     * fit, and moves them onto the real walls (see [WallCorrection]). Only while ARCore tracks
+     * well: when it is unsure of the camera's position, depth lands in the wrong place too.
+     */
+    private fun measureWalls(camera: Camera) {
+        val measuredDepth = renderer.measuredDepth
+        if (measuredDepth.imageTimestamp == lastWallDepthTimestamp) return
+        lastWallDepthTimestamp = measuredDepth.imageTimestamp
+        val trackingWell = camera.trackingState == TrackingState.TRACKING &&
+            camera.trackingFailureReason == TrackingFailureReason.NONE && !mapOnHold
+        val trackedWalls = walls.filter { it.anchor.trackingState == TrackingState.TRACKING }
+        val measured = if (trackingWell) wallProbe.measure(measuredDepth, trackedWalls) else emptyMap()
+        // The panel shows the wall most in view.
+        wallProbeResult = measured.values.maxByOrNull { it.samples }
+        walls.forEachIndexed { i, wall ->
+            val correction = wallCorrections.getOrPut(wall) { WallCorrection() }
+            if (!trackingWell || wall.anchor.trackingState != TrackingState.TRACKING) {
+                correction.reset()
+                return@forEachIndexed
+            }
+            // Too little of the wall measured in this image: no evidence either way.
+            val reading = measured[wall] ?: return@forEachIndexed
+            val moved = correction.add(reading.offsetMetres, reading.inlierFraction, wall.depthCorrectionMetres)
+            Log.i(
+                WALL_TAG,
+                String.format(
+                    Locale.US,
+                    "W%d fit=%+.3f samples=%d inliers=%.2f correction=%+.3f%s",
+                    i + 1, reading.offsetMetres, reading.samples, reading.inlierFraction, wall.depthCorrectionMetres,
+                    moved?.let { String.format(Locale.US, " -> moved to %+.3f", it) } ?: "",
+                ),
+            )
+            if (moved != null) wall.depthCorrectionMetres = moved
+        }
+    }
+
     private fun showError(message: String) {
         status.update { it.copy(error = message) }
     }
@@ -613,6 +648,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
         const val TAG = "ArActivity"
         const val STATS_TAG = "ArStats"
         const val EVENT_TAG = "ArEvents"
+        const val WALL_TAG = "ArWalls"
         const val STATUS_INTERVAL_NANOS = 250_000_000L
         const val NOTICE_DURATION_NANOS = 5_000_000_000L
         const val LOG_INTERVAL_NANOS = 1_000_000_000L

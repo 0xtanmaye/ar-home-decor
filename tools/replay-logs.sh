@@ -23,7 +23,7 @@ shift
 [[ $# -gt 0 ]] || { echo "usage: replay-logs.sh [--times N] <output-dir> <recording.mp4>..." >&2; exit 1; }
 mkdir -p "$out"
 
-tags=(ArStats:I ArEvents:I ArPlanes:I ArSurfaces:I ArRecording:I ArActivity:I ArRenderer:I AndroidRuntime:E)
+tags=(ArStats:I ArEvents:I ArPlanes:I ArSurfaces:I ArWalls:I ArRecording:I ArActivity:I ArRenderer:I AndroidRuntime:E)
 max_wait_seconds=600
 quiet_seconds=30
 
