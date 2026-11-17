@@ -304,6 +304,13 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
             showError("The camera was disconnected. Close and reopen this screen.")
             return
         }
+        // Before the check below: once a recording has been played to its end, no new images come.
+        if (!playbackEndLogged && recorder.playbackEnded(activeSession)) {
+            playbackEndLogged = true
+            Log.i(EVENT_TAG, "playback finished: ${recorder.playbackName}")
+            // Without new images there are no more status updates either, so show it now.
+            status.update { it.copy(notice = PLAYBACK_FINISHED_NOTICE) }
+        }
         // No camera image yet (first frames after resume), or no new one since the last draw:
         // the camera runs slower than the display, and redrawing the same image and pose would
         // only cost battery and heat.
@@ -321,11 +328,6 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
         )
         renderer.render(activeSession, frame, frameTimeNanos, content)
         logTrackingEvents(camera, frameTimeNanos)
-        if (!playbackEndLogged && recorder.playbackEnded(activeSession)) {
-            playbackEndLogged = true
-            Log.i(EVENT_TAG, "playback finished: ${recorder.playbackName}")
-            showNotice(PLAYBACK_FINISHED_NOTICE)
-        }
 
         fpsCounter.onFrame(frameTimeNanos)
         publishStatus(frame, camera, frameTimeNanos)

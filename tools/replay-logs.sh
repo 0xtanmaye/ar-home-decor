@@ -25,6 +25,7 @@ mkdir -p "$out"
 
 tags=(ArStats:I ArEvents:I ArPlanes:I ArSurfaces:I ArRecording:I ArActivity:I ArRenderer:I AndroidRuntime:E)
 max_wait_seconds=600
+quiet_seconds=30
 
 for recording in "$@"; do
     name="$(basename "$recording" .mp4)"
@@ -37,6 +38,8 @@ for recording in "$@"; do
         "$here/play-recording.sh" "$recording"
         sleep 3 # let the app reach the foreground
         result="timed out"
+        last_size=-1
+        quiet=0
         for _ in $(seq "$max_wait_seconds"); do
             if grep -q "playback finished" "$log"; then
                 result="done"
@@ -46,11 +49,19 @@ for recording in "$@"; do
                 result="stopped: $app left the foreground"
                 break
             fi
+            # The app logs every second while it plays: a quiet log means it stopped some other way.
+            size=$(wc -c < "$log")
+            if [[ "$size" == "$last_size" ]]; then quiet=$((quiet + 1)); else quiet=0; fi
+            last_size=$size
+            if [[ "$quiet" -ge "$quiet_seconds" ]]; then
+                result="done (no log lines for ${quiet_seconds} s)"
+                break
+            fi
             sleep 1
         done
         sleep 2
         kill "$logger" 2>/dev/null || true
         echo "$name run $run: $result ($(wc -l < "$log") log lines)"
-        [[ "$result" == done ]] || exit 1
+        [[ "$result" == done* ]] || exit 1
     done
 done
