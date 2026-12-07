@@ -18,6 +18,13 @@ internal enum class DepthVerdict {
 
     /** Something stands in front of the surface. */
     IN_FRONT,
+
+    /**
+     * A little in front, lower than the low-top height (see LOW_TOP_HEIGHT_METRES in
+     * PlaneRenderer.kt), and facing the same way: on a floor, the floor itself as depth misjudges
+     * it, so it is drawn.
+     */
+    LOW_TOP_IN_FRONT,
 }
 
 /**
@@ -48,12 +55,21 @@ internal class DrawnArea {
      */
     var shownOnDepthAlone = 0f
 
+    /** Of [shown]: hidden all the same, because this frame's depth sees something standing in front. */
+    var hiddenInFront = 0f
+
+    /**
+     * Of [shown]: where this frame's depth sees a low surface facing the same way a little in front
+     * ([DepthVerdict.LOW_TOP_IN_FRONT]), taken for the surface itself and drawn.
+     */
+    var lowTopInFront = 0f
+
     fun describe(): String = String.format(
         Locale.US,
         "inside=%.2f (confirmed %.2f, refuted %.2f) margin=%.2f (confirmed %.2f, refuted %.2f) " +
-            "inView: shown=%.2f shownOverLower=%.2f shownOnDepthAlone=%.2f",
+            "inView: shown=%.2f shownOverLower=%.2f shownOnDepthAlone=%.2f hiddenInFront=%.2f lowTopInFront=%.2f",
         inside, insideConfirmed, insideRefuted, margin, marginConfirmed, marginRefuted,
-        shown, shownOverLower, shownOnDepthAlone,
+        shown, shownOverLower, shownOnDepthAlone, hiddenInFront, lowTopInFront,
     )
 }
 
@@ -68,7 +84,8 @@ internal const val COVERAGE_REFUTED_VALUE = 0.2f
  * for surfaces with a coverage map: inside ARCore's outline the grid is drawn unless measured
  * depth refuted it there (and, for raised surfaces, [checksBehindInside], unless unconfirmed and
  * this frame's depth sees something lower); in the margin beyond it, only where measured depth
- * confirmed it. Things standing in front, which also hide the grid, are left out.
+ * confirmed it. Of that, what this frame's depth sees standing in front is hidden all the same,
+ * and is counted apart ([DrawnArea.hiddenInFront]).
  *
  * [arcoreOutline] and [drawnOutline] are world (x, z) pairs. [coverageAt] gives the coverage
  * value at a point and [depthAt] this frame's verdict there.
@@ -124,6 +141,8 @@ internal fun measureDrawnArea(
                         area.shown += cellArea
                         if (verdict == DepthVerdict.LOWER) area.shownOverLower += cellArea
                         if (onDepthAlone) area.shownOnDepthAlone += cellArea
+                        if (verdict == DepthVerdict.IN_FRONT) area.hiddenInFront += cellArea
+                        if (verdict == DepthVerdict.LOW_TOP_IN_FRONT) area.lowTopInFront += cellArea
                     }
                 }
             }
@@ -142,6 +161,8 @@ internal const val DEPTH_NOISE_PER_METRE = 0.02f
  * plane.mat judges it. [view] (world to view) and [projection] are the column-major matrices the
  * frame was drawn with, [cameraY] the camera's height, [ndcToUv] the map from screen NDC to
  * depth-image UV (see ndcToUvAffine), and [depthAt] the depth in metres at a UV (0 if unknown).
+ * With a [lowTopHeight] (floors), a surface a little in front that [facesLikePlaneAt] says faces
+ * the same way is [DepthVerdict.LOW_TOP_IN_FRONT] (see lowTopHeight in plane.mat).
  */
 internal fun depthVerdict(
     x: Float,
@@ -152,6 +173,8 @@ internal fun depthVerdict(
     projection: FloatArray,
     ndcToUv: FloatArray,
     baseTolerance: Float,
+    lowTopHeight: Float = 0f,
+    facesLikePlaneAt: (u: Float, v: Float) -> Boolean = { _, _ -> false },
     depthAt: (u: Float, v: Float) -> Float,
 ): DepthVerdict {
     val v = view
@@ -165,7 +188,9 @@ internal fun depthVerdict(
     val ndcY = (p[1] * vx + p[5] * vy + p[9] * vz + p[13]) / w
     if (ndcX < -1f || ndcX > 1f || ndcY < -1f || ndcY > 1f) return DepthVerdict.OUT_OF_VIEW
     val m = ndcToUv
-    val realDepth = depthAt(m[0] * ndcX + m[1] * ndcY + m[2], m[3] * ndcX + m[4] * ndcY + m[5])
+    val u = m[0] * ndcX + m[1] * ndcY + m[2]
+    val uvV = m[3] * ndcX + m[4] * ndcY + m[5]
+    val realDepth = depthAt(u, uvV)
     if (realDepth <= 0f) return DepthVerdict.NO_DEPTH
     val planeDepth = -vz
     val cameraToPlane = kotlin.math.abs(cameraY - y)
@@ -173,12 +198,17 @@ internal fun depthVerdict(
     val offset = (1f - realDepth / planeDepth) * cameraToPlane
     val alongNormal = cameraToPlane / kotlin.math.sqrt(vx * vx + vy * vy + vz * vz)
     val tolerance = baseTolerance + DEPTH_NOISE_PER_METRE * planeDepth * alongNormal
-    // plane.mat fades the grid out between one and two tolerances; halfway counts.
+    // plane.mat fades the grid out between one and two tolerances, and back in below the
+    // low-top height; halfway counts.
     return when {
         -offset > 1.5f * tolerance -> DepthVerdict.LOWER
-        offset > 1.5f * tolerance -> DepthVerdict.IN_FRONT
-        else -> DepthVerdict.AGREES
+        offset <= 1.5f * tolerance -> DepthVerdict.AGREES
+        offset < lowTopHeight - LOW_TOP_FADE_METRES / 2 && facesLikePlaneAt(u, uvV) -> DepthVerdict.LOW_TOP_IN_FRONT
+        else -> DepthVerdict.IN_FRONT
     }
 }
+
+/** Width of the fade below the low-top height, as LOW_TOP_FADE in plane.mat. */
+internal const val LOW_TOP_FADE_METRES = 0.05f
 
 private const val NEAR_METRES = 0.05f

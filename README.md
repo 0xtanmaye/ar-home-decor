@@ -398,6 +398,7 @@ before this (`rec-….mp4`) are left alone.
   | red | something is in front of the plane |
   | blue | the real surface is behind the plane |
   | yellow | at the plane's distance but facing another way |
+  | cyan | a little in front of a floor and facing up: taken for the floor itself, misjudged by depth |
   | grey | beyond ARCore's outline and not yet confirmed by measured depth |
   | magenta | repeatedly seen through |
 
@@ -423,14 +424,18 @@ several times and the others once or twice, and leave out recordings of a second
 end before any surface is found.
 
 The comparison shows, per recording, the seconds in which a piece of floor was drawn as a raised
-surface or a bed or table as floor, and how often planes switched between the two.
+surface or a bed or table as floor, how often planes switched between the two, and how much floor
+in view was hidden because depth saw something standing in front of it (furniture and walls, but
+also floor that depth misjudges, such as glossy tiles).
 
 Logcat tags: `ArStats` (once a second), `ArEvents` (tracking and map events), `ArPlanes`
 (per-plane classification changes, with the plane each floor or raised surface was measured
 against and how much of it measured depth has confirmed), `ArSurfaces` (once a second per floor
 and raised surface: its height, confirmed area and extent; how much of its grid lies inside
-ARCore's outline or in the margin beyond it, how much measured depth confirmed or refuted, and
-how much of what is on screen is drawn although this frame's depth sees something lower there),
+ARCore's outline or in the margin beyond it, how much measured depth confirmed or refuted; of
+what is on screen, how much is drawn although this frame's depth sees something lower there, how
+much is hidden because it sees something standing in front, and how much it sees as a low surface
+facing up in front of a floor, which is taken for the floor itself, misjudged),
 `ArWalls` (each marked wall's fit from measured depth, a few times a second, and when it was moved
 onto the real wall), `ArRecording`.
 

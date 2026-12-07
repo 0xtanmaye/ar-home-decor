@@ -84,6 +84,9 @@ class PlaneRenderer(
     /** Where each floor and raised surface has been confirmed by measured depth. */
     private val coverage = HashMap<Plane, SurfaceCoverage>()
 
+    /** Surface orientation for [logDrawnAreas]. */
+    private val areaNormals = DepthNormalEstimator()
+
     // For the log: measured points at a raised surface's height, and how many were left out as steep.
     private var raisedPointsAtHeight = 0L
     private var raisedSteepAtHeight = 0L
@@ -617,6 +620,7 @@ class PlaneRenderer(
         instance.setParameter("checkBehindInside", if (kind == PlaneKind.RAISED_SURFACE) 1f else 0f)
         instance.setParameter("baseTolerance", if (kind == PlaneKind.WALL) WALL_TOLERANCE_METRES else TOLERANCE_METRES)
         instance.setParameter("minNormalAgreement", if (kind == PlaneKind.WALL) WALL_MIN_NORMAL_AGREEMENT else MIN_NORMAL_AGREEMENT)
+        instance.setParameter("lowTopHeight", lowTopHeightFor(kind))
     }
 
     /**
@@ -745,6 +749,7 @@ class PlaneRenderer(
             if (kind != PlaneKind.FLOOR && kind != PlaneKind.RAISED_SURFACE) return@forEachIndexed
             val raised = kind == PlaneKind.RAISED_SURFACE
             val planeCoverage = coverage.getOrPut(plane) { SurfaceCoverage() }
+            if (!raised) planeCoverage.forgetSeenThrough()
             planeCoverage.observe(
                 measured.points,
                 measured.count,
@@ -858,10 +863,29 @@ class PlaneRenderer(
      * (see [measureDrawnArea]), to find out from a log why a grid appeared somewhere it
      * shouldn't. [view] (world to view) and [projection] are the matrices the frame was drawn
      * with, [cameraY] the camera's height, [ndcToUv] the screen-to-depth-image map and [depth]
-     * the latest depth image.
+     * the latest depth image, whose pixels [depthIntrinsics] (fx, fy, cx, cy) and
+     * [cameraToWorld] (the camera's column-major pose) place in the world.
      */
-    fun logDrawnAreas(view: FloatArray, cameraY: Float, projection: FloatArray, ndcToUv: FloatArray, depth: DepthTexture) {
+    fun logDrawnAreas(
+        view: FloatArray,
+        cameraY: Float,
+        projection: FloatArray,
+        ndcToUv: FloatArray,
+        depth: DepthTexture,
+        depthIntrinsics: FloatArray,
+        cameraToWorld: FloatArray,
+    ) {
         if (!Log.isLoggable(AREA_TAG, Log.INFO)) return
+        // Whether the real surface at a depth-image UV faces up, as plane.mat's normalAgreement
+        // estimates it (floors and raised surfaces are horizontal).
+        val normal = FloatArray(3)
+        val facesUpAt = { u: Float, v: Float ->
+            val px = (u * depth.width).toInt()
+            val py = (v * depth.height).toInt()
+            px in 0 until depth.width && py in 0 until depth.height &&
+                areaNormals.estimate(depth.metres, depth.width, depth.height, px, py, SMOOTHED_NORMAL_SPAN_PIXELS, depthIntrinsics, normal) &&
+                upwardness(normal, cameraToWorld) >= MIN_NORMAL_AGREEMENT
+        }
         for ((key, mesh) in meshes) {
             val plane = key as? Plane ?: continue
             val kind = mesh.kind
@@ -875,7 +899,10 @@ class PlaneRenderer(
                 step = AREA_SAMPLE_METRES,
                 coverageAt = { x, z -> planeCoverage?.valueAt(x, z) ?: 0.5f },
                 depthAt = { x, z ->
-                    depthVerdict(x, surfaceY, z, view, cameraY, projection, ndcToUv, TOLERANCE_METRES, depth::depthAt)
+                    depthVerdict(
+                        x, surfaceY, z, view, cameraY, projection, ndcToUv, TOLERANCE_METRES,
+                        lowTopHeightFor(kind), facesUpAt, depth::depthAt,
+                    )
                 },
             )
             val outline = mesh.arcoreGridOutline
@@ -934,6 +961,9 @@ class PlaneRenderer(
 
         /** Drawn areas are sampled every other coverage cell: plenty for a log, and quick. */
         const val AREA_SAMPLE_METRES = 2 * COVERAGE_CELL_METRES
+
+        /** Orientation is measured this many depth pixels to each side, as NORMAL_SPAN_PIXELS in plane.mat. */
+        const val SMOOTHED_NORMAL_SPAN_PIXELS = 3
         val PLANE_AXIS_X = floatArrayOf(1f, 0f, 0f)
         val PLANE_AXIS_Z = floatArrayOf(0f, 0f, 1f)
 
@@ -958,6 +988,22 @@ class PlaneRenderer(
          */
         const val MIN_NORMAL_AGREEMENT = 0.71f
         const val WALL_MIN_NORMAL_AGREEMENT = 0.57f
+
+        /**
+         * In front of a floor, a real surface that faces up (within about 45 degrees, see
+         * [MIN_NORMAL_AGREEMENT]) and lies less than this above it doesn't hide the floor's grid.
+         * Depth misjudges glossy or plain floors as tilted towards the camera: on glossy tiles,
+         * measured and smoothed depth alike read the floor up to about 25 cm high 2 m away and
+         * several centimetres low close by, while a fabric bed top seen at the same time read flat.
+         * That cut holes into the grid wherever the misjudged floor rose past the tolerance.
+         * What really stands between the camera and a floor is upright (walls, furniture
+         * sides, legs), which still hides it at any height, or a furniture top: seats, coffee
+         * tables, beds and cabinets are 35 cm or more. A lower top seen in front of the floor
+         * (a box, a mattress on the floor) gets the floor's grid on it.
+         */
+        const val LOW_TOP_HEIGHT_METRES = 0.3f
+
+        fun lowTopHeightFor(kind: PlaneKind): Float = if (kind == PlaneKind.FLOOR) LOW_TOP_HEIGHT_METRES else 0f
 
         /** Outline rebuilds per plane at most 10 times a second. */
         const val REBUILD_INTERVAL_NANOS = 100_000_000L

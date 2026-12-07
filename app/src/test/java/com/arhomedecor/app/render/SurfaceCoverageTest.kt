@@ -53,6 +53,34 @@ class SurfaceCoverageTest {
     }
 
     @Test
+    fun aFloorForgetsBeingSeenThroughButNotBeingSeen() {
+        // A piece of floor first taken for a raised surface was "seen through" to the floor
+        // below it; once it is a floor that evidence no longer applies.
+        val coverage = SurfaceCoverage()
+        repeat(COVERAGE_MIN_REFUTING_FRAMES) { coverage.see(*pastDesk) }
+        repeat(3) { coverage.see(*onDesk) }
+        repeat(6) { coverage.see(*pastDesk.copyOf().also { it[0] = 2f }) } // through the cell at x = 1
+        assertEquals(0f, coverage.valueAt(1f, 0.02f), 0f)
+        val versionBefore = coverage.version
+        coverage.forgetSeenThrough()
+        assertEquals("no evidence left", 0.5f, coverage.valueAt(1f, 0.02f), 0f)
+        assertEquals("seen 3 times, nothing against", coverageValue(seen = 3, seenThrough = 0), coverage.valueAt(0.5f, 0.01f), 0f)
+        assertTrue(coverage.version > versionBefore)
+        assertEquals("nothing more to forget", coverage.version, coverage.also { it.forgetSeenThrough() }.version)
+    }
+
+    @Test
+    fun aFloorForgetsWhatItTookOverFromAMergedRaisedSurface() {
+        val floor = SurfaceCoverage()
+        val raised = SurfaceCoverage()
+        repeat(COVERAGE_MIN_REFUTING_FRAMES) { raised.see(*pastDesk) }
+        floor.absorb(raised)
+        assertEquals(0f, floor.valueAt(0.5f, 0.02f), 0f)
+        floor.forgetSeenThrough()
+        assertEquals(0.5f, floor.valueAt(0.5f, 0.02f), 0f)
+    }
+
+    @Test
     fun steepPointsDoNotConfirm() {
         // A wall crossing the desk's height at x = 0.5 is at the right height, but not a top.
         val coverage = SurfaceCoverage()

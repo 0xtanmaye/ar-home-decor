@@ -79,6 +79,8 @@ class ArRenderer(
 
     private val projection = FloatArray(16)
     private val viewMatrix = FloatArray(16)
+    private val depthIntrinsics = FloatArray(4)
+    private val cameraToWorld = FloatArray(16)
     private val projectionDouble = DoubleArray(16)
     private val cameraModelMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
@@ -153,7 +155,21 @@ class ArRenderer(
     fun logDrawnAreas(camera: Camera) {
         if (!depth.available || camera.trackingState != TrackingState.TRACKING) return
         camera.displayOrientedPose.inverse().toMatrix(viewMatrix, 0)
-        planeRenderer.logDrawnAreas(viewMatrix, camera.pose.ty(), projection, cameraBackground.ndcToUv, depth)
+        // The depth image covers the camera texture's view at lower resolution (see RawDepthPoints).
+        val texture = camera.textureIntrinsics
+        val focal = texture.focalLength
+        val principal = texture.principalPoint
+        val size = texture.imageDimensions
+        val scaleX = depth.width / size[0].toFloat()
+        val scaleY = depth.height / size[1].toFloat()
+        depthIntrinsics[0] = focal[0] * scaleX
+        depthIntrinsics[1] = focal[1] * scaleY
+        depthIntrinsics[2] = principal[0] * scaleX
+        depthIntrinsics[3] = principal[1] * scaleY
+        camera.pose.toMatrix(cameraToWorld, 0)
+        planeRenderer.logDrawnAreas(
+            viewMatrix, camera.pose.ty(), projection, cameraBackground.ndcToUv, depth, depthIntrinsics, cameraToWorld,
+        )
     }
 
     /** Development aid: colour planes by the depth check's result instead of drawing grids. */

@@ -79,6 +79,9 @@ class SurfaceCoverage {
     // Per-frame tallies, reused between calls.
     private val frameVotes = HashMap<Long, Int>()
 
+    /** Whether any cell has been seen through (see [forgetSeenThrough]). */
+    private var hasSeenThrough = false
+
     /** Changes each time the evidence changes, so callers can tell when to redraw. */
     var version = 0
         private set
@@ -163,11 +166,33 @@ class SurfaceCoverage {
             val packed = counts[key] ?: 0
             var seen = packed and 0xFFFF
             var seenThrough = packed ushr 16
-            if (votes > 0) seen = minOf(seen + 1, COVERAGE_MAX_FRAMES) else seenThrough = minOf(seenThrough + 1, COVERAGE_MAX_FRAMES)
+            if (votes > 0) {
+                seen = minOf(seen + 1, COVERAGE_MAX_FRAMES)
+            } else {
+                seenThrough = minOf(seenThrough + 1, COVERAGE_MAX_FRAMES)
+                hasSeenThrough = true
+            }
             setCounts(key, packed, seen or (seenThrough shl 16), if (votes > 0) surfaceMillimetres else null)
             changed = true
         }
         if (changed) version++
+    }
+
+    /**
+     * Drops what measurements saw through the surface, keeping what they saw on it, once the
+     * plane is taken for a floor: below a floor there are only reflections. Evidence from while it
+     * was taken for a raised surface, or taken over from one ARCore merged into it (a piece of
+     * glossy floor ARCore first placed 10–15 cm high), would otherwise keep cutting holes in it.
+     */
+    fun forgetSeenThrough() {
+        if (!hasSeenThrough) return
+        hasSeenThrough = false
+        val keys = counts.keys.toList()
+        for (key in keys) {
+            val packed = counts.getValue(key)
+            if (packed ushr 16 != 0) setCounts(key, packed, packed and 0xFFFF, null)
+        }
+        version++
     }
 
     /** [coverageValue] of the cell containing (x, z). */
@@ -180,6 +205,7 @@ class SurfaceCoverage {
             val mine = counts[key] ?: 0
             val seen = minOf((mine and 0xFFFF) + (theirs and 0xFFFF), COVERAGE_MAX_FRAMES)
             val seenThrough = minOf((mine ushr 16) + (theirs ushr 16), COVERAGE_MAX_FRAMES)
+            if (seenThrough > 0) hasSeenThrough = true
             setCounts(key, mine, seen or (seenThrough shl 16), other.confirmedAtMillimetres[key])
         }
         version++

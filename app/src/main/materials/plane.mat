@@ -56,11 +56,22 @@ material {
             name : minNormalAgreement
         },
         {
+            // For floors (0 turns it off): a real surface in front of the plane that faces the
+            // same way (see minNormalAgreement) and lies less than this far above it doesn't
+            // cover it. Depth misjudges glossy or plain floors as tilted towards the camera,
+            // reading them as far as 25 cm high 2 m away; furniture tops that stand between the
+            // camera and the floor are higher, and upright surfaces cover it at any height (see
+            // LOW_TOP_HEIGHT_METRES in PlaneRenderer.kt).
+            type : float,
+            name : lowTopHeight
+        },
+        {
             // 1 to colour each pixel by the depth check instead of drawing the grid
             // (development aid): green = on the plane, red = in front of it, blue = behind it,
-            // yellow = at the plane's distance but facing another way, grey = margin not (yet)
-            // confirmed by measured depth, magenta = repeatedly seen through, white line = edge
-            // of ARCore's own outline.
+            // yellow = at the plane's distance but facing another way, cyan = a little in front
+            // but facing the same way, taken for the plane itself (see lowTopHeight), grey =
+            // margin not (yet) confirmed by measured depth, magenta = repeatedly seen through,
+            // white line = edge of ARCore's own outline.
             type : float,
             name : debugView
         },
@@ -141,6 +152,9 @@ fragment {
     // fraction lies across an edge, on another surface (NORMAL_OUTLIER_RATIO in DepthNormals.kt;
     // the rule ARCore Depth Lab's normal estimate uses).
     #define NORMAL_OUTLIER_RATIO 0.2
+
+    // Width of the fade below lowTopHeight, in metres.
+    #define LOW_TOP_FADE 0.05
 
     // View-space position of the real surface at depth-image coordinate uv.
     highp vec3 realPointAt(highp vec2 uv) {
@@ -229,15 +243,24 @@ fragment {
         result.uncovered = 1.0 - smoothstep(tolerance, 2.0 * tolerance, offset);
         result.notBehind = 1.0 - smoothstep(tolerance, 2.0 * tolerance, -offset);
         float atPlaneDistance = 1.0 - smoothstep(tolerance, 2.0 * tolerance, abs(offset));
+        bool lowAbove = offset > tolerance && offset < materialParams.lowTopHeight;
         float facing = 1.0;
-        if (atPlaneDistance > 0.0 && materialParams.minNormalAgreement > 0.0) {
+        if ((atPlaneDistance > 0.0 || lowAbove) && materialParams.minNormalAgreement > 0.0) {
             facing = smoothstep(
                 materialParams.minNormalAgreement - NORMAL_FADE,
                 materialParams.minNormalAgreement,
                 normalAgreement(depthUv, planeNormal));
-            result.debugColor = mix(vec3(1.0, 1.0, 0.0), result.debugColor, facing);
+            if (atPlaneDistance > 0.0) {
+                result.debugColor = mix(vec3(1.0, 1.0, 0.0), result.debugColor, facing);
+            }
         }
         result.onPlane = atPlaneDistance * facing;
+        if (lowAbove) {
+            // The plane itself, misjudged by depth, rather than something standing on it.
+            float misjudged = facing * (1.0 - smoothstep(materialParams.lowTopHeight - LOW_TOP_FADE, materialParams.lowTopHeight, offset));
+            result.uncovered = max(result.uncovered, misjudged);
+            result.debugColor = mix(result.debugColor, vec3(0.0, 1.0, 1.0), misjudged);
+        }
         return result;
     }
 

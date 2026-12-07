@@ -77,6 +77,38 @@ class DrawnAreaTest {
         depthVerdict(0f, -1.2f, z, view, 0f, projection, ndcToUv, 0.03f) { _, _ -> realDepth }
 
     @Test
+    fun whatStandsInFrontIsCountedApartFromWhatIsTakenForTheFloor() {
+        val area = measureDrawnArea(
+            arcore, drawn, false, 0.04f,
+            coverageAt = { _, _ -> 0.5f },
+            depthAt = { x, _ ->
+                when {
+                    x > 0.25f -> DepthVerdict.IN_FRONT
+                    x > 0f -> DepthVerdict.LOW_TOP_IN_FRONT
+                    else -> DepthVerdict.AGREES
+                }
+            },
+        )
+        assertEquals(1f, area.shown, sampling)
+        assertEquals(0.25f, area.hiddenInFront, sampling)
+        assertEquals(0.25f, area.lowTopInFront, sampling)
+    }
+
+    private fun floorVerdict(realDepth: Float, facesUp: Boolean) =
+        depthVerdict(0f, -1.2f, -2f, view, 0f, projection, ndcToUv, 0.03f, 0.3f, { _, _ -> facesUp }) { _, _ -> realDepth }
+
+    @Test
+    fun aLowSurfaceFacingUpInFrontOfAFloorIsTakenForTheFloor() {
+        // The plane point is 2 m away along a ray falling 1.2 m: a reading at 1.8 m is
+        // 0.12 m above the floor, at 1.6 m 0.24 m, at 1.4 m 0.36 m.
+        assertEquals(DepthVerdict.LOW_TOP_IN_FRONT, floorVerdict(1.8f, facesUp = true))
+        assertEquals(DepthVerdict.LOW_TOP_IN_FRONT, floorVerdict(1.6f, facesUp = true))
+        assertEquals("upright: a furniture side", DepthVerdict.IN_FRONT, floorVerdict(1.8f, facesUp = false))
+        assertEquals("a furniture top", DepthVerdict.IN_FRONT, floorVerdict(1.4f, facesUp = true))
+        assertEquals("off for other surfaces", DepthVerdict.IN_FRONT, verdictWithDepth(1.8f))
+    }
+
+    @Test
     fun depthVerdictComparesTheRealSurfaceWithThePlane() {
         assertEquals(DepthVerdict.AGREES, verdictWithDepth(2f))
         assertEquals(DepthVerdict.AGREES, verdictWithDepth(2.05f))
