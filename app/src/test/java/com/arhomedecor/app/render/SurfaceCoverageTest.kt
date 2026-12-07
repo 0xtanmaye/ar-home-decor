@@ -37,6 +37,18 @@ class SurfaceCoverageTest {
     }
 
     @Test
+    fun aSoftTopReadAFewCentimetresLowIsNotSeenThrough() {
+        // Bedding 6 cm below the height ARCore gave the bed: beyond the tolerance for points on
+        // it, but not something seen past its edge.
+        val coverage = SurfaceCoverage()
+        repeat(COVERAGE_MIN_REFUTING_FRAMES) { coverage.see(0.5f, -0.06f, 0.02f) }
+        assertEquals("says nothing", 0, coverage.version)
+        // 12 cm below: clearly lower, seen through where the line of sight crossed the height.
+        repeat(COVERAGE_MIN_REFUTING_FRAMES) { coverage.see(0.5f, -0.12f, 0.02f) }
+        assertEquals(0f, coverage.valueAt(0.42f, 0.02f), 0f)
+    }
+
+    @Test
     fun glossyTopSeenAsOftenAsReflectingIsNotRefuted() {
         // Reflections read as seeing through, but the top's own texture is measured too.
         val coverage = SurfaceCoverage()

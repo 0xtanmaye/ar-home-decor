@@ -35,6 +35,17 @@ internal const val COVERAGE_TOLERANCE_METRES = 0.025f
 internal const val COVERAGE_TOLERANCE_PER_METRE = 0.01f
 
 /**
+ * A measured point sees through a surface only if it lies at least this far below it. A soft or
+ * cluttered top is not flat, and ARCore places it at the height of the points it tracked, which
+ * sit on what stands out (pillows, folds of a blanket): on a made bed, most of the bedding was
+ * measured 2–6 cm below that height and some of it 10 cm below, so a band of it counted as seen
+ * through and lost its grid. What is seen past a surface's edge (the floor, a lower piece of
+ * furniture) lies further down. Points in between say nothing about the surface. It is more than
+ * the tolerance for points on the surface at any distance raw depth is kept to.
+ */
+internal const val COVERAGE_SEEN_THROUGH_DROP_METRES = 0.1f
+
+/**
  * A confirmed cell supports a surface at its current height only if it was last measured within
  * this of that height: the tolerance points are matched with at a typical 2.5 m. ARCore refines
  * a tracked surface's height by a centimetre or two, and cells measured again follow it; but after
@@ -153,7 +164,7 @@ class SurfaceCoverage {
             if (abs(height) <= tolerance) {
                 lastPointsAtHeight++
                 if (steep == null || !steep[i]) vote(cellKey(x, z), 1) else lastSteepAtHeight++
-            } else if (countsAgainst && height < -tolerance) {
+            } else if (countsAgainst && height < -maxOf(tolerance, COVERAGE_SEEN_THROUGH_DROP_METRES)) {
                 // Where the line of sight crossed the surface's height on its way down to the point.
                 val t = cameraAbove / (camera[1] - y)
                 vote(cellKey(camera[0] + dx * t, camera[2] + dz * t), -1)
