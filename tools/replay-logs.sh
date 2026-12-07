@@ -8,19 +8,29 @@
 # Needs a debug build, an unlocked phone that is free to use, and the recordings on the phone or
 # on this machine (they are copied over if missing). Stops if the app leaves the foreground.
 #
-# Usage: tools/replay-logs.sh [--times N] <output-dir> <recording.mp4>...
+# --stop-after-mark S ends each replay S seconds after the recording's last marked problem
+# (see recording-marks.py) instead of at its end; recordings without marks play to the end. A
+# replay must start at the beginning, where ARCore builds its map, but what follows the last mark
+# is usually not what is being checked, and long recordings take minutes.
+#
+# Usage: tools/replay-logs.sh [--times N] [--stop-after-mark S] <output-dir> <recording.mp4>...
 set -euo pipefail
 here="$(dirname "${BASH_SOURCE[0]}")"
 source "$here/adb-common.sh"
 
+usage="usage: replay-logs.sh [--times N] [--stop-after-mark S] <output-dir> <recording.mp4>..."
 times=1
-if [[ "${1:-}" == "--times" ]]; then
-    times="${2:?usage: replay-logs.sh [--times N] <output-dir> <recording.mp4>...}"
-    shift 2
-fi
-out="${1:?usage: replay-logs.sh [--times N] <output-dir> <recording.mp4>...}"
+after_mark=""
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --times) times="${2:?$usage}"; shift 2 ;;
+        --stop-after-mark) after_mark="${2:?$usage}"; shift 2 ;;
+        *) echo "$usage" >&2; exit 1 ;;
+    esac
+done
+out="${1:?$usage}"
 shift
-[[ $# -gt 0 ]] || { echo "usage: replay-logs.sh [--times N] <output-dir> <recording.mp4>..." >&2; exit 1; }
+[[ $# -gt 0 ]] || { echo "$usage" >&2; exit 1; }
 mkdir -p "$out"
 
 tags=(ArStats:I ArEvents:I ArPlanes:I ArSurfaces:I ArWalls:I ArRecording:I ArActivity:I ArRenderer:I AndroidRuntime:E)
@@ -29,6 +39,14 @@ quiet_seconds=30
 
 for recording in "$@"; do
     name="$(basename "$recording" .mp4)"
+    # Seconds of the recording to replay, or empty for all of it.
+    until_seconds=""
+    if [[ -n "$after_mark" && -f "$recording" ]]; then
+        last_mark="$(python3 "$here/recording-marks.py" "$recording" | tail -1)"
+        if [[ -n "$last_mark" ]]; then
+            until_seconds="$(python3 -c "import math; print(math.ceil($last_mark + $after_mark))")"
+        fi
+    fi
     for run in $(seq 1 "$times"); do
         log="$out/$name-$run.log"
         # Only lines from now on: the phone's clock, quoted as one command for the phone's shell.
@@ -40,9 +58,16 @@ for recording in "$@"; do
         result="timed out"
         last_size=-1
         quiet=0
+        started=""
         for _ in $(seq "$max_wait_seconds"); do
             if grep -q "playback finished" "$log"; then
                 result="done"
+                break
+            fi
+            # The app logs ArStats once a second from the start of the replay.
+            if [[ -z "$started" ]] && grep -q "I/ArStats" "$log"; then started=$(date +%s); fi
+            if [[ -n "$until_seconds" && -n "$started" && $(($(date +%s) - started)) -ge "$until_seconds" ]]; then
+                result="done (stopped ${after_mark} s after the last mark, at ${until_seconds} s)"
                 break
             fi
             if [[ "$(foreground_package)" != "$app" ]]; then

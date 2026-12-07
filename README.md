@@ -414,8 +414,15 @@ the problem recording several times, and compare:
 python3 tools/compare-replays.py /tmp/before /tmp/after
 ```
 
-`replay-logs.sh` saves each replay's log and stops if the app leaves the foreground. The
-comparison shows, per recording, the seconds in which a piece of floor was drawn as a raised
+`replay-logs.sh` saves each replay's log and stops if the app leaves the foreground. With
+`--stop-after-mark 10` each replay ends 10 seconds after the recording's last marked problem
+instead of at its end (`tools/recording-marks.py` lists the marks): a replay has to start at the
+beginning, where ARCore builds its map, but long recordings take minutes and what follows the
+last mark is usually not what a change is about. To save more time, replay the problem recording
+several times and the others once or twice, and leave out recordings of a second or two, which
+end before any surface is found.
+
+The comparison shows, per recording, the seconds in which a piece of floor was drawn as a raised
 surface or a bed or table as floor, and how often planes switched between the two.
 
 Logcat tags: `ArStats` (once a second), `ArEvents` (tracking and map events), `ArPlanes`
