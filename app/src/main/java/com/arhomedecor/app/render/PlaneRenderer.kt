@@ -749,7 +749,7 @@ class PlaneRenderer(
             if (kind != PlaneKind.FLOOR && kind != PlaneKind.RAISED_SURFACE) return@forEachIndexed
             val raised = kind == PlaneKind.RAISED_SURFACE
             val planeCoverage = coverage.getOrPut(plane) { SurfaceCoverage() }
-            if (!raised) planeCoverage.forgetSeenThrough()
+            if (!raised) planeCoverage.forgetBelow()
             planeCoverage.observe(
                 measured.points,
                 measured.count,
@@ -1009,13 +1009,15 @@ class PlaneRenderer(
         const val REBUILD_INTERVAL_NANOS = 100_000_000L
 
         /**
-         * How far past ARCore's outline a surface is drawn when depth can trim it. Floors get
-         * the most: they usually extend well beyond what was tracked, and walls and furniture
-         * standing on them hide the excess.
+         * How far past ARCore's outline a surface is drawn when depth can trim it. Floors and
+         * raised surfaces are drawn there only where measured depth has confirmed them (see
+         * [SurfaceCoverage]), so for them this only caps how far that reaches. Both often extend
+         * well beyond what ARCore tracked (on a made bed it found only the half along the wall).
+         * Walls are only checked against the latest depth image, so they get less.
          */
         fun depthExpansionFor(kind: PlaneKind): Float = when (kind) {
-            PlaneKind.FLOOR -> 0.6f
-            PlaneKind.RAISED_SURFACE, PlaneKind.WALL -> 0.3f
+            PlaneKind.FLOOR, PlaneKind.RAISED_SURFACE -> 0.6f
+            PlaneKind.WALL -> 0.3f
             PlaneKind.CEILING, PlaneKind.FURNITURE_SIDE -> 0f
         }
 

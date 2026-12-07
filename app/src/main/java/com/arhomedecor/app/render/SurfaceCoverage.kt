@@ -35,15 +35,21 @@ internal const val COVERAGE_TOLERANCE_METRES = 0.025f
 internal const val COVERAGE_TOLERANCE_PER_METRE = 0.01f
 
 /**
- * A measured point sees through a surface only if it lies at least this far below it. A soft or
- * cluttered top is not flat, and ARCore places it at the height of the points it tracked, which
- * sit on what stands out (pillows, folds of a blanket): on a made bed, most of the bedding was
- * measured 2–6 cm below that height and some of it 10 cm below, so a band of it counted as seen
- * through and lost its grid. What is seen past a surface's edge (the floor, a lower piece of
- * furniture) lies further down. Points in between say nothing about the surface. It is more than
- * the tolerance for points on the surface at any distance raw depth is kept to.
+ * How far below a raised surface's height its top can lie. A soft or cluttered top is not flat,
+ * and ARCore places it at the height of the points it tracked, which sit on what stands out
+ * (pillows, folds of a blanket): on a made bed, most of the bedding was measured 2–6 cm below
+ * that height and some of it 10 cm below, more of it the further from the pillows. Measured
+ * points down to this far below a raised surface are taken for its top where it is drawn; only
+ * points further down see through it, as the floor or a lower piece of furniture seen past its
+ * edge does. A top less than this below it (a bedside table almost as high as the bed) is drawn
+ * as part of it. It is more than the tolerance for points on a surface at any distance raw depth
+ * is kept to. Floors don't use it: below a floor there are only reflections.
+ *
+ * These points don't count towards the support a surface has at its height
+ * ([SurfaceCoverage.confirmedAreaAt]): only raised surfaces take them in, so a surface would gain
+ * support while taken for a raised surface and lose it as a floor, and could flip between the two.
  */
-internal const val COVERAGE_SEEN_THROUGH_DROP_METRES = 0.1f
+internal const val COVERAGE_TOP_DEPTH_METRES = 0.1f
 
 /**
  * A confirmed cell supports a surface at its current height only if it was last measured within
@@ -87,10 +93,15 @@ class SurfaceCoverage {
     // Frame counts per cell: seen in the low 16 bits, seen through in the high 16 bits.
     private val counts = HashMap<Long, Int>()
 
+    // Frame counts per cell in which a raised surface's top was measured only below its height
+    // (see COVERAGE_TOP_DEPTH_METRES). They add to "seen" where the surface is drawn.
+    private val seenLow = HashMap<Long, Int>()
+
     // Per-frame tallies, reused between calls.
     private val frameVotes = HashMap<Long, Int>()
+    private val frameLow = HashSet<Long>()
 
-    /** Whether any cell has been seen through (see [forgetSeenThrough]). */
+    /** Whether any cell has been seen through (see [forgetBelow]). */
     private var hasSeenThrough = false
 
     /** Changes each time the evidence changes, so callers can tell when to redraw. */
@@ -133,11 +144,13 @@ class SurfaceCoverage {
      *
      * A point at the surface's height votes for the cell it lies in, unless [steep] marks it as
      * lying on a steep surface: a wall or the side of a cabinet passes through a table's height
-     * too, and would otherwise confirm the table along it. If
-     * [countsAgainst], a point clearly below the surface votes against the cell where its line of
-     * sight crossed the surface's height: the camera saw through the surface there. Each cell
-     * then counts one frame for the side with more votes, so a burst of noisy pixels counts no
-     * more than a single one.
+     * too, and would otherwise confirm the table along it. [countsAgainst] is for raised
+     * surfaces: a point further below than [COVERAGE_TOP_DEPTH_METRES] votes against the cell
+     * where its line of sight crossed the surface's height (the camera saw through the surface
+     * there), and one less far below is taken for the top where it is drawn. Each cell then counts
+     * one frame for the side with more votes, so a burst of noisy pixels counts no more than a
+     * single one; a cell with neither counts a frame of the top below the surface's height if it
+     * was measured there.
      */
     fun observe(
         points: FloatArray,
@@ -150,6 +163,7 @@ class SurfaceCoverage {
         val cameraAbove = camera[1] - surfaceY
         if (cameraAbove <= 0f) return // seen from below: not a surface to put things on
         frameVotes.clear()
+        frameLow.clear()
         lastPointsAtHeight = 0
         lastSteepAtHeight = 0
         for (i in 0 until count) {
@@ -164,10 +178,14 @@ class SurfaceCoverage {
             if (abs(height) <= tolerance) {
                 lastPointsAtHeight++
                 if (steep == null || !steep[i]) vote(cellKey(x, z), 1) else lastSteepAtHeight++
-            } else if (countsAgainst && height < -maxOf(tolerance, COVERAGE_SEEN_THROUGH_DROP_METRES)) {
-                // Where the line of sight crossed the surface's height on its way down to the point.
-                val t = cameraAbove / (camera[1] - y)
-                vote(cellKey(camera[0] + dx * t, camera[2] + dz * t), -1)
+            } else if (countsAgainst && height < 0f) {
+                if (height >= -COVERAGE_TOP_DEPTH_METRES) {
+                    if (steep == null || !steep[i]) frameLow += cellKey(x, z)
+                } else {
+                    // Where the line of sight crossed the surface's height on its way down to the point.
+                    val t = cameraAbove / (camera[1] - y)
+                    vote(cellKey(camera[0] + dx * t, camera[2] + dz * t), -1)
+                }
             }
         }
         var changed = false
@@ -186,32 +204,51 @@ class SurfaceCoverage {
             setCounts(key, packed, seen or (seenThrough shl 16), if (votes > 0) surfaceMillimetres else null)
             changed = true
         }
+        for (key in frameLow) {
+            if ((frameVotes[key] ?: 0) != 0) continue // measured at the height, or seen through
+            val low = seenLow[key] ?: 0
+            if (low >= COVERAGE_MAX_FRAMES) continue
+            seenLow[key] = low + 1
+            changed = true
+        }
         if (changed) version++
     }
 
     /**
-     * Drops what measurements saw through the surface, keeping what they saw on it, once the
-     * plane is taken for a floor: below a floor there are only reflections. Evidence from while it
-     * was taken for a raised surface, or taken over from one ARCore merged into it (a piece of
-     * glossy floor ARCore first placed 10–15 cm high), would otherwise keep cutting holes in it.
+     * Drops what measurements found below the surface (seen through it, or a soft top below its
+     * height), keeping what they found at its height, once the plane is taken for a floor: below
+     * a floor there are only reflections. Evidence from while it was taken for a raised surface,
+     * or taken over from one ARCore merged into it (a piece of glossy floor ARCore first placed
+     * 10–15 cm high), would otherwise keep cutting holes in it.
      */
-    fun forgetSeenThrough() {
-        if (!hasSeenThrough) return
-        hasSeenThrough = false
-        val keys = counts.keys.toList()
-        for (key in keys) {
-            val packed = counts.getValue(key)
-            if (packed ushr 16 != 0) setCounts(key, packed, packed and 0xFFFF, null)
+    fun forgetBelow() {
+        if (!hasSeenThrough && seenLow.isEmpty()) return
+        if (hasSeenThrough) {
+            hasSeenThrough = false
+            val keys = counts.keys.toList()
+            for (key in keys) {
+                val packed = counts.getValue(key)
+                if (packed ushr 16 != 0) setCounts(key, packed, packed and 0xFFFF, null)
+            }
         }
+        seenLow.clear()
         version++
     }
 
-    /** [coverageValue] of the cell containing (x, z). */
-    fun valueAt(x: Float, z: Float): Float = valueOf(counts[cellKey(x, z)] ?: 0)
+    /**
+     * [coverageValue] of the cell containing (x, z) where the surface is drawn: frames that
+     * measured its top below its height count as seen (see [COVERAGE_TOP_DEPTH_METRES]).
+     */
+    fun valueAt(x: Float, z: Float): Float = drawnValue(cellKey(x, z))
+
+    private fun drawnValue(key: Long): Float {
+        val packed = counts[key] ?: 0
+        return coverageValue((packed and 0xFFFF) + (seenLow[key] ?: 0), packed ushr 16)
+    }
 
     /** Takes over another coverage's evidence, e.g. when ARCore merges its plane into this one. */
     fun absorb(other: SurfaceCoverage) {
-        if (other.counts.isEmpty()) return
+        if (other.counts.isEmpty() && other.seenLow.isEmpty()) return
         for ((key, theirs) in other.counts) {
             val mine = counts[key] ?: 0
             val seen = minOf((mine and 0xFFFF) + (theirs and 0xFFFF), COVERAGE_MAX_FRAMES)
@@ -219,6 +256,7 @@ class SurfaceCoverage {
             if (seenThrough > 0) hasSeenThrough = true
             setCounts(key, mine, seen or (seenThrough shl 16), other.confirmedAtMillimetres[key])
         }
+        for ((key, theirs) in other.seenLow) seenLow[key] = minOf((seenLow[key] ?: 0) + theirs, COVERAGE_MAX_FRAMES)
         version++
     }
 
@@ -241,7 +279,7 @@ class SurfaceCoverage {
     }
 
     /**
-     * Writes [coverageValue] for each cell of a [columns] x [rows] block, starting at the cell
+     * Writes [valueAt] for each cell of a [columns] x [rows] block, starting at the cell
      * containing ([minX], [minZ]), as bytes (0..255): row by row, x increasing along a row and
      * z from row to row.
      */
@@ -250,7 +288,7 @@ class SurfaceCoverage {
         val firstRow = cellIndex(minZ)
         for (row in 0 until rows) {
             for (column in 0 until columns) {
-                val value = valueOf(counts[packKey(firstColumn + column, firstRow + row)] ?: 0)
+                val value = drawnValue(packKey(firstColumn + column, firstRow + row))
                 out[row * columns + column] = (value * 255f + 0.5f).toInt().toByte()
             }
         }

@@ -37,15 +37,23 @@ class SurfaceCoverageTest {
     }
 
     @Test
-    fun aSoftTopReadAFewCentimetresLowIsNotSeenThrough() {
-        // Bedding 6 cm below the height ARCore gave the bed: beyond the tolerance for points on
-        // it, but not something seen past its edge.
+    fun aSoftTopReadAFewCentimetresLowIsStillTheSurface() {
+        // Bedding 6 cm below the height ARCore gave the bed (it tracked the pillows): beyond the
+        // tolerance for a flat top, but part of this one.
         val coverage = SurfaceCoverage()
-        repeat(COVERAGE_MIN_REFUTING_FRAMES) { coverage.see(0.5f, -0.06f, 0.02f) }
-        assertEquals("says nothing", 0, coverage.version)
-        // 12 cm below: clearly lower, seen through where the line of sight crossed the height.
-        repeat(COVERAGE_MIN_REFUTING_FRAMES) { coverage.see(0.5f, -0.12f, 0.02f) }
-        assertEquals(0f, coverage.valueAt(0.42f, 0.02f), 0f)
+        repeat(2) { coverage.see(0.5f, -0.06f, 0.02f) }
+        assertEquals(coverageValue(seen = 2, seenThrough = 0), coverage.valueAt(0.5f, 0.02f), 0f)
+        assertEquals("drawn, but not support for the surface's height", 0f, coverage.confirmedArea, 0f)
+        // Measured at the height in the same frame: counted once.
+        coverage.see(0.5f, -0.06f, 0.02f, 0.5f, 0f, 0.02f)
+        assertEquals(coverageValue(seen = 3, seenThrough = 0), coverage.valueAt(0.5f, 0.02f), 0f)
+        // Floors leave it out once the plane is taken for one.
+        coverage.forgetBelow()
+        assertEquals(coverageValue(seen = 1, seenThrough = 0), coverage.valueAt(0.5f, 0.02f), 0f)
+        // 12 cm below: lower than the top, seen through where the line of sight crossed its height.
+        val past = SurfaceCoverage()
+        repeat(COVERAGE_MIN_REFUTING_FRAMES) { past.see(0.5f, -0.12f, 0.02f) }
+        assertEquals(0f, past.valueAt(0.42f, 0.02f), 0f)
     }
 
     @Test
@@ -62,6 +70,9 @@ class SurfaceCoverageTest {
         val coverage = SurfaceCoverage()
         repeat(5) { coverage.see(*pastDesk, countsAgainst = false) }
         assertEquals(0.5f, coverage.valueAt(0.5f, 0.02f), 0f)
+        // Nor does a floor take in readings a few centimetres below it, as a soft top does.
+        repeat(5) { coverage.see(0.5f, -0.06f, 0.02f, countsAgainst = false) }
+        assertEquals(0, coverage.version)
     }
 
     @Test
@@ -74,11 +85,11 @@ class SurfaceCoverageTest {
         repeat(6) { coverage.see(*pastDesk.copyOf().also { it[0] = 2f }) } // through the cell at x = 1
         assertEquals(0f, coverage.valueAt(1f, 0.02f), 0f)
         val versionBefore = coverage.version
-        coverage.forgetSeenThrough()
+        coverage.forgetBelow()
         assertEquals("no evidence left", 0.5f, coverage.valueAt(1f, 0.02f), 0f)
         assertEquals("seen 3 times, nothing against", coverageValue(seen = 3, seenThrough = 0), coverage.valueAt(0.5f, 0.01f), 0f)
         assertTrue(coverage.version > versionBefore)
-        assertEquals("nothing more to forget", coverage.version, coverage.also { it.forgetSeenThrough() }.version)
+        assertEquals("nothing more to forget", coverage.version, coverage.also { it.forgetBelow() }.version)
     }
 
     @Test
@@ -88,7 +99,7 @@ class SurfaceCoverageTest {
         repeat(COVERAGE_MIN_REFUTING_FRAMES) { raised.see(*pastDesk) }
         floor.absorb(raised)
         assertEquals(0f, floor.valueAt(0.5f, 0.02f), 0f)
-        floor.forgetSeenThrough()
+        floor.forgetBelow()
         assertEquals(0.5f, floor.valueAt(0.5f, 0.02f), 0f)
     }
 
