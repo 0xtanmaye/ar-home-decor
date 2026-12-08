@@ -57,13 +57,23 @@ material {
         },
         {
             // For floors (0 turns it off): a real surface in front of the plane that faces the
-            // same way (see minNormalAgreement) and lies less than this far above it doesn't
-            // cover it. Depth misjudges glossy or plain floors as tilted towards the camera,
-            // reading them as far as 25 cm high 2 m away; furniture tops that stand between the
-            // camera and the floor are higher, and upright surfaces cover it at any height (see
-            // LOW_TOP_HEIGHT_METRES in PlaneRenderer.kt).
+            // same way (see minNormalAgreement), lies less than this far above it, and is backed
+            // by measured depth (see lowTopSupport) doesn't cover it. Depth misjudges glossy or
+            // plain floors as tilted towards the camera, reading them as far as 25 cm high 2 m
+            // away; furniture tops that stand between the camera and the floor are higher, and
+            // upright surfaces cover it at any height (see LOW_TOP_HEIGHT_METRES in
+            // PlaneRenderer.kt).
             type : float,
             name : lowTopHeight
+        },
+        {
+            // Depth-image mask (same UVs as depthTexture): 1 near pixels where measured (raw)
+            // depth found a low top facing up just above the floor. The smoothed image also makes
+            // up low tops where nothing was measured, such as a dark glossy furniture side that
+            // mirrors the floor, so lowTopHeight applies only where this is set (see
+            // MeasuredLowTops.kt).
+            type : sampler2d,
+            name : lowTopSupport
         },
         {
             // 1 to colour each pixel by the depth check instead of drawing the grid
@@ -256,8 +266,10 @@ fragment {
         }
         result.onPlane = atPlaneDistance * facing;
         if (lowAbove) {
-            // The plane itself, misjudged by depth, rather than something standing on it.
-            float misjudged = facing * (1.0 - smoothstep(materialParams.lowTopHeight - LOW_TOP_FADE, materialParams.lowTopHeight, offset));
+            // The plane itself, misjudged by depth, rather than something standing on it: only
+            // where measured depth saw such a low top too.
+            float measured = textureLod(materialParams_lowTopSupport, depthUv, 0.0).r;
+            float misjudged = facing * measured * (1.0 - smoothstep(materialParams.lowTopHeight - LOW_TOP_FADE, materialParams.lowTopHeight, offset));
             result.uncovered = max(result.uncovered, misjudged);
             result.debugColor = mix(result.debugColor, vec3(0.0, 1.0, 1.0), misjudged);
         }

@@ -21,8 +21,8 @@ internal enum class DepthVerdict {
 
     /**
      * A little in front, lower than the low-top height (see LOW_TOP_HEIGHT_METRES in
-     * PlaneRenderer.kt), and facing the same way: on a floor, the floor itself as depth misjudges
-     * it, so it is drawn.
+     * PlaneRenderer.kt), facing the same way, and backed by measured depth: on a floor, the floor
+     * itself as depth misjudges it, so it is drawn.
      */
     LOW_TOP_IN_FRONT,
 }
@@ -161,8 +161,9 @@ internal const val DEPTH_NOISE_PER_METRE = 0.02f
  * plane.mat judges it. [view] (world to view) and [projection] are the column-major matrices the
  * frame was drawn with, [cameraY] the camera's height, [ndcToUv] the map from screen NDC to
  * depth-image UV (see ndcToUvAffine), and [depthAt] the depth in metres at a UV (0 if unknown).
- * With a [lowTopHeight] (floors), a surface a little in front that [facesLikePlaneAt] says faces
- * the same way is [DepthVerdict.LOW_TOP_IN_FRONT] (see lowTopHeight in plane.mat).
+ * With a [lowTopHeight] (floors), a surface a little in front is [DepthVerdict.LOW_TOP_IN_FRONT]
+ * where [lowTopAt] takes it for the plane itself: it faces the same way and measured depth found
+ * such a top nearby (see lowTopHeight and lowTopSupport in plane.mat).
  */
 internal fun depthVerdict(
     x: Float,
@@ -174,7 +175,7 @@ internal fun depthVerdict(
     ndcToUv: FloatArray,
     baseTolerance: Float,
     lowTopHeight: Float = 0f,
-    facesLikePlaneAt: (u: Float, v: Float) -> Boolean = { _, _ -> false },
+    lowTopAt: (u: Float, v: Float) -> Boolean = { _, _ -> false },
     depthAt: (u: Float, v: Float) -> Float,
 ): DepthVerdict {
     val v = view
@@ -203,7 +204,7 @@ internal fun depthVerdict(
     return when {
         -offset > 1.5f * tolerance -> DepthVerdict.LOWER
         offset <= 1.5f * tolerance -> DepthVerdict.AGREES
-        offset < lowTopHeight - LOW_TOP_FADE_METRES / 2 && facesLikePlaneAt(u, uvV) -> DepthVerdict.LOW_TOP_IN_FRONT
+        offset < lowTopHeight - LOW_TOP_FADE_METRES / 2 && lowTopAt(u, uvV) -> DepthVerdict.LOW_TOP_IN_FRONT
         else -> DepthVerdict.IN_FRONT
     }
 }

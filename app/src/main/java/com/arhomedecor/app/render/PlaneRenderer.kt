@@ -87,6 +87,10 @@ class PlaneRenderer(
     /** Surface orientation for [logDrawnAreas]. */
     private val areaNormals = DepthNormalEstimator()
 
+    /** Where measured depth found a low top above the floor (see [LOW_TOP_HEIGHT_METRES]). */
+    private val measuredLowTops = MeasuredLowTops()
+    private var lowTopTexture: Texture? = null
+
     // For the log: measured points at a raised surface's height, and how many were left out as steep.
     private var raisedPointsAtHeight = 0L
     private var raisedSteepAtHeight = 0L
@@ -265,6 +269,7 @@ class PlaneRenderer(
         val previousKinds = kinds
         kinds = newKinds
         floorY = nearestFloorY(upward, upwardInfo, cameraPose)
+        if (measured != null) updateMeasuredLowTops(measured)
         ceilingY = tracked
             .filter { it.type == Plane.Type.HORIZONTAL_DOWNWARD_FACING }
             .minOfOrNull { it.centerPose.ty() }
@@ -596,6 +601,30 @@ class PlaneRenderer(
         meshes.values.forEach(::destroyMesh)
         meshes.clear()
         engine.destroyTexture(noCoverage)
+        lowTopTexture?.let(engine::destroyTexture)
+        lowTopTexture = null
+    }
+
+    /** Rebuilds [measuredLowTops] from a new measurement and uploads it for the floors' check. */
+    private fun updateMeasuredLowTops(measured: RawDepthPoints) {
+        val lowTops = measuredLowTops
+        lowTops.update(
+            measured.points, measured.pixels, measured.steep, measured.count, measured.imageWidth, measured.imageHeight,
+            floorY, measured.cameraPosition[1], TOLERANCE_METRES, LOW_TOP_HEIGHT_METRES,
+        )
+        if (lowTops.width == 0 || lowTops.height == 0) return
+        val texture = lowTopTexture
+        if (texture == null || texture.getWidth(0) != lowTops.width || texture.getHeight(0) != lowTops.height) {
+            texture?.let(engine::destroyTexture)
+            lowTopTexture = Texture.Builder()
+                .width(lowTops.width)
+                .height(lowTops.height)
+                .levels(1)
+                .sampler(Texture.Sampler.SAMPLER_2D)
+                .format(Texture.InternalFormat.R8)
+                .build(engine)
+        }
+        uploadR8(lowTopTexture!!, lowTops.values, lowTops.width, lowTops.height)
     }
 
     private fun createMesh(kind: PlaneKind, fullCheckInside: Boolean): PlaneMesh {
@@ -639,6 +668,8 @@ class PlaneRenderer(
         instance.setParameter("projectionScaleOffset", p[0], p[1], p[2], p[3])
         instance.setParameter("depthEnabled", if (depthEnabled) 1f else 0f)
         instance.setParameter("debugView", if (debugView) 1f else 0f)
+        // Until measured depth arrives, no low top in front of a floor is taken for the floor.
+        instance.setParameter("lowTopSupport", lowTopTexture ?: noCoverage, linearSampler)
 
         val useCoverage = depthEnabled && surfaceCoverage != null
         instance.setParameter("coverageEnabled", if (useCoverage) 1f else 0f)
@@ -886,6 +917,9 @@ class PlaneRenderer(
                 areaNormals.estimate(depth.metres, depth.width, depth.height, px, py, SMOOTHED_NORMAL_SPAN_PIXELS, depthIntrinsics, normal) &&
                 upwardness(normal, cameraToWorld) >= MIN_NORMAL_AGREEMENT
         }
+        // A low top in front of a floor is taken for the floor where it faces up and measured
+        // depth found such a top nearby (see lowTopSupport in plane.mat).
+        val lowTopAt = { u: Float, v: Float -> measuredLowTops.supportedAt(u, v) && facesUpAt(u, v) }
         for ((key, mesh) in meshes) {
             val plane = key as? Plane ?: continue
             val kind = mesh.kind
@@ -901,7 +935,7 @@ class PlaneRenderer(
                 depthAt = { x, z ->
                     depthVerdict(
                         x, surfaceY, z, view, cameraY, projection, ndcToUv, TOLERANCE_METRES,
-                        lowTopHeightFor(kind), facesUpAt, depth::depthAt,
+                        lowTopHeightFor(kind), lowTopAt, depth::depthAt,
                     )
                 },
             )
@@ -1000,6 +1034,10 @@ class PlaneRenderer(
          * sides, legs), which still hides it at any height, or a furniture top: seats, coffee
          * tables, beds and cabinets are 35 cm or more. A lower top seen in front of the floor
          * (a box, a mattress on the floor) gets the floor's grid on it.
+         *
+         * Only where measured depth found such a low top nearby ([MeasuredLowTops]): the smoothed
+         * image also makes one up on a dark glossy furniture side that mirrors the floor, which
+         * would otherwise get the floor's grid.
          */
         const val LOW_TOP_HEIGHT_METRES = 0.3f
 

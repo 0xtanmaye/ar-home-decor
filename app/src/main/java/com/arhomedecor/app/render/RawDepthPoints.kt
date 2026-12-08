@@ -30,6 +30,16 @@ class RawDepthPoints {
     var steep = BooleanArray(0)
         private set
 
+    /** Per point: the depth-image pixel it was measured at, v * [imageWidth] + u. */
+    var pixels = IntArray(0)
+        private set
+
+    /** Size of the depth image [pixels] index. */
+    var imageWidth = 0
+        private set
+    var imageHeight = 0
+        private set
+
     /** Where the camera was when the points were measured. */
     val cameraPosition = FloatArray(3)
 
@@ -125,6 +135,7 @@ class RawDepthPoints {
                 if (points.size < maxPoints * 3) {
                     points = FloatArray(maxPoints * 3)
                     steep = BooleanArray(maxPoints)
+                    pixels = IntArray(maxPoints)
                 }
                 var kept = 0
                 var sampled = 0
@@ -139,12 +150,15 @@ class RawDepthPoints {
                         val hasNormal = normals.estimate(measured, width, height, u, v, NORMAL_SPAN_PIXELS, intrinsics, normal)
                         val isSteep = hasNormal && upwardness(normal, cameraToWorld) < MIN_UPWARDNESS
                         steep[kept] = isSteep
+                        pixels[kept] = v * width + u
                         if (hasNormal) oriented++
                         if (isSteep) steepCount++
                         kept++
                     }
                 }
                 count = kept
+                imageWidth = width
+                imageHeight = height
                 newImages++
                 pixelsSampled += sampled
                 pixelsKept += kept
