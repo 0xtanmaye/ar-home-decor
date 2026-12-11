@@ -24,6 +24,8 @@ import com.arhomedecor.app.device.ArCoreSessionLock
 import com.arhomedecor.app.device.DeviceCapabilityChecker
 import com.arhomedecor.app.render.ArRenderer
 import com.arhomedecor.app.render.ManualWall
+import com.arhomedecor.app.render.PAINT_COLORS
+import com.arhomedecor.app.render.PaintPattern
 import com.arhomedecor.app.render.PlaneKind
 import com.arhomedecor.app.render.wallFromFloorPoints
 import com.arhomedecor.app.render.wallOutline
@@ -56,8 +58,8 @@ const val EXTRA_PLAYBACK = "playback"
 const val EXTRA_DEPTH_DEBUG = "depthDebug"
 
 /**
- * Live AR view: camera feed, detected floors/walls, and a reference cube placed by tapping
- * the floor. Everything per-frame runs on the main thread in a Choreographer callback.
+ * Live AR view: camera feed, detected floors/walls, furniture and wall paint, and a reference
+ * cube to check sizes with. Everything per-frame runs on the main thread in a Choreographer callback.
  */
 class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
 
@@ -71,7 +73,11 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
 
     /** User actions waiting for the next frame (see [UserAction]). */
     private val pendingActions = ArrayDeque<UserAction>()
-    private var mode = PlacementMode.CUBE
+    private var mode = PlacementMode.FURNITURE
+    private val furniture = FurnitureEditor()
+    private lateinit var painter: WallPainter
+    private var paintColor = 0
+    private var paintPattern = 0
     private var cubeAnchor: Anchor? = null
     private val walls = ArrayList<ManualWall>()
     /** First tap along a wall's base, waiting for the second. */
@@ -110,7 +116,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
     private val fewFeaturesWarning = FewFeaturesWarning()
     private var lastStatusNanos = 0L
     private var lastLogNanos = 0L
-    private val status = MutableStateFlow(ArStatus())
+    private val status = MutableStateFlow(ArStatus(mode = mode))
 
     /** Recording and playback are development tools, offered only in debuggable builds. */
     private val devTools by lazy { applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
@@ -140,11 +146,27 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
             viewportHeight = height
             applyDisplayGeometry()
         }
+        painter = WallPainter(renderer)
 
+        var dragging = false
         val gestures = GestureDetector(
             this,
             object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: MotionEvent) = true
+                override fun onDown(e: MotionEvent): Boolean {
+                    dragging = false
+                    return true
+                }
+
+                override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                    if (mode != PlacementMode.FURNITURE || e1 == null || viewportWidth == 0 || viewportHeight == 0) return true
+                    if (!dragging) enqueue(UserAction.StartDrag(e1.x / viewportWidth, e1.y / viewportHeight))
+                    dragging = true
+                    // Only the finger's latest position in each frame matters.
+                    if (pendingActions.lastOrNull() is UserAction.Drag) pendingActions.removeLast()
+                    enqueue(UserAction.Drag(e2.x / viewportWidth, e2.y / viewportHeight))
+                    return true
+                }
+
                 override fun onSingleTapUp(e: MotionEvent): Boolean {
                     if (viewportWidth > 0 && viewportHeight > 0) {
                         enqueue(UserAction.Tap(e.x / viewportWidth, e.y / viewportHeight))
@@ -153,7 +175,8 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
                 }
             },
         )
-        surfaceView.setOnTouchListener { _, event -> gestures.onTouchEvent(event) }
+        val twist = TwistDetector { radians -> if (mode == PlacementMode.FURNITURE) enqueue(UserAction.Turn(radians)) }
+        surfaceView.setOnTouchListener { _, event -> if (twist.onTouchEvent(event)) true else gestures.onTouchEvent(event) }
 
         val overlay = ComposeView(this).apply {
             setContent {
@@ -165,6 +188,15 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
                         onModeChange = { enqueue(UserAction.SetMode(it)) },
                         onClearWalls = { enqueue(UserAction.ClearWalls) },
                         onMarkProblem = { enqueue(UserAction.MarkProblem) },
+                        onChooseFurniture = { enqueue(UserAction.ChooseFurniture(it)) },
+                        onTurnFurniture = { enqueue(UserAction.Turn(it)) },
+                        onRemoveFurniture = { enqueue(UserAction.RemoveFurniture) },
+                        onChoosePaint = { color, pattern -> enqueue(UserAction.ChoosePaint(color, pattern)) },
+                        onRemovePaint = { enqueue(UserAction.RemovePaint) },
+                        onShowGrids = { visible ->
+                            renderer.gridsVisible = visible
+                            status.update { it.copy(gridsVisible = visible) }
+                        },
                     )
                 }
             }
@@ -243,6 +275,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
         pendingActions.clear()
         cubeAnchor?.detach()
         cubeAnchor = null
+        furniture.clear()
         clearWalls()
         session?.close()
         session = null
@@ -266,7 +299,8 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
                     // Don't block on the camera: render at display rate with the newest image.
                     updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
                     focusMode = Config.FocusMode.AUTO
-                    lightEstimationMode = Config.LightEstimationMode.DISABLED
+                    // Furniture is lit as brightly as the room.
+                    lightEstimationMode = Config.LightEstimationMode.AMBIENT_INTENSITY
                     // Depth lets planes be checked against the real surface; optional, so
                     // devices without it still get plain plane rendering.
                     depthMode = if (newSession.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
@@ -339,7 +373,11 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
             wallMarkerPose = wallStartAnchor?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose,
             walls = walls,
             wallCorrections = detectedWallCorrections,
+            furniture = furniture.items,
         )
+        if (camera.trackingState == TrackingState.TRACKING && walls.any { it.paint != null }) {
+            painter.updateColors(frame, ScreenView(camera), viewportWidth, viewportHeight, walls, frameTimeNanos)
+        }
         renderer.render(activeSession, frame, frameTimeNanos, content)
         countFeaturePoints(frame, camera, frameTimeNanos)
         logTrackingEvents(camera, frameTimeNanos)
@@ -353,9 +391,8 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
         framesTimed++
     }
 
-    /** Live input is ignored while playing back: the recording's own actions are replayed. */
     private fun enqueue(action: UserAction) {
-        if (!recorder.isPlayingBack) pendingActions.addLast(action)
+        pendingActions.addLast(action)
     }
 
     private fun handleActions(session: Session, frame: Frame, camera: Camera) {
@@ -366,11 +403,15 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
             recorder.stopRecording(session)
             recordingLimitReached = true
         }
-        val actions = if (recorder.isPlayingBack) {
+        // While playing back, the recording's own actions are repeated. Live ones are added, so
+        // that furniture and paint can be tried out in a recorded room.
+        val replayed = if (recorder.isPlayingBack) {
             recorder.recordedActions(frame).onEach { Log.i(EVENT_TAG, "replaying $it") }
         } else {
-            pendingActions.toList().also { pendingActions.clear() }
+            emptyList()
         }
+        val actions = replayed + pendingActions
+        pendingActions.clear()
         // Playback starts in the default mode, so a recording first notes the mode it began in.
         val initialMode = if (recordModeOnNextFrame) listOf(UserAction.SetMode(mode)) else emptyList()
         recordModeOnNextFrame = false
@@ -383,8 +424,30 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
                     when (mode) {
                         PlacementMode.CUBE -> placeCube(frame, x, y)
                         PlacementMode.WALL -> markWallPoint(session, frame, camera, x, y)
+                        PlacementMode.FURNITURE -> {
+                            val spot = furnitureSpot(frame, x, y)
+                            if (furniture.chosen != null) {
+                                if (spot == null) showNotice(NO_FLOOR_HERE_NOTICE) else notice = null
+                            }
+                            furniture.tap(ScreenView(camera), action.x, action.y, spot)
+                        }
+                        PlacementMode.PAINT -> paintWall(session, frame, camera, action.x, action.y)
                     }
                 }
+                is UserAction.ChooseFurniture -> furniture.choose(action.index)
+                is UserAction.StartDrag -> if (camera.trackingState == TrackingState.TRACKING) {
+                    furniture.startDrag(ScreenView(camera), action.x, action.y)
+                }
+                is UserAction.Drag -> if (camera.trackingState == TrackingState.TRACKING) {
+                    furniture.drag(action.x, action.y) { x, y -> furnitureSpot(frame, x * viewportWidth, y * viewportHeight) }
+                }
+                is UserAction.Turn -> furniture.turn(action.radians)
+                UserAction.RemoveFurniture -> furniture.removeSelected()
+                is UserAction.ChoosePaint -> {
+                    paintColor = action.color.coerceIn(PAINT_COLORS.indices)
+                    paintPattern = action.pattern.coerceIn(PaintPattern.entries.indices)
+                }
+                UserAction.RemovePaint -> removePaint()
                 is UserAction.SetMode -> setMode(action.mode)
                 UserAction.ClearWalls -> clearWalls()
                 UserAction.MarkProblem -> markProblem()
@@ -407,6 +470,34 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
         cubeAnchor?.detach()
         cubeAnchor = hit.createAnchor()
         Log.i(TAG, String.format(Locale.US, "Placed reference cube %.2f m from camera", hit.distance))
+    }
+
+    /**
+     * Where furniture can stand at ([x], [y]): on a surface known to be there, or otherwise on the
+     * floor, which is flat and goes on beyond what ARCore has outlined.
+     */
+    private fun furnitureSpot(frame: Frame, x: Float, y: Float): HitResult? {
+        val hits = frame.hitTest(x, y)
+        return hits.firstOrNull(::isHorizontalSurfaceHit) ?: hits.firstOrNull(::isFloorLevelHit)
+    }
+
+    private fun paintWall(session: Session, frame: Frame, camera: Camera, x: Float, y: Float) {
+        val painted = painter.paint(
+            session, frame, ScreenView(camera), x, y, viewportWidth, viewportHeight,
+            walls, detectedWallCorrections, PAINT_COLORS[paintColor], PaintPattern.entries[paintPattern],
+        )
+        if (painted) notice = null else showNotice(NO_WALL_HERE_NOTICE)
+    }
+
+    /** Takes the paint off every wall; walls that were only there to be painted go too. */
+    private fun removePaint() {
+        val (created, marked) = walls.partition { it.paint?.ownsWall == true }
+        created.forEach {
+            it.anchor.detach()
+            wallCorrections.remove(it)
+        }
+        walls.removeAll(created.toSet())
+        marked.forEach { it.paint = null }
     }
 
     /**
@@ -496,6 +587,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
         // ARCore can lose its place without the camera ever reporting lost tracking: it starts
         // a fresh map and puts the old planes and anchors on hold until it recognises the area.
         val pausedMarks = walls.count { it.anchor.trackingState == TrackingState.PAUSED } +
+            furniture.items.count { it.anchor.trackingState == TrackingState.PAUSED } +
             (if (cubeAnchor?.trackingState == TrackingState.PAUSED) 1 else 0)
         val onHold = state == TrackingState.TRACKING &&
             (pausedMarks > 0 || renderer.pausedPlanes >= MIN_PAUSED_PLANES_FOR_HOLD)
@@ -566,6 +658,12 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
                 mode = mode,
                 wallStartPlaced = wallStartAnchor != null,
                 markedWalls = counts.markedWalls,
+                paintedWalls = walls.count { wall -> wall.paint != null },
+                chosenFurniture = furniture.chosen,
+                selectedFurniture = furniture.selected?.model,
+                placedFurniture = furniture.items.size,
+                paintColor = paintColor,
+                paintPattern = paintPattern,
                 wallOffsetMetres = wallProbeResult?.offsetMetres,
                 wallFitInliers = wallProbeResult?.inlierFraction,
                 notice = notice?.takeIf { frameTimeNanos - noticeNanos < NOTICE_DURATION_NANOS },

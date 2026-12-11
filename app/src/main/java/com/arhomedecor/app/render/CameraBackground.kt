@@ -39,6 +39,10 @@ class CameraBackground(private val engine: Engine, material: Material) {
     private val uvs = FloatArray(NDC_CORNERS.size)
     private var uvsValid = false
 
+    /** The camera image drawn in this frame, or null before the first one. */
+    var currentTexture: Texture? = null
+        private set
+
     /** Affine map from screen NDC to camera texture UV (also valid for the depth image). */
     val ndcToUv = FloatArray(6)
 
@@ -111,6 +115,7 @@ class CameraBackground(private val engine: Engine, material: Material) {
             uvsValid = true
         }
         textures[frame.cameraTextureName]?.let {
+            currentTexture = it
             materialInstance.setParameter("cameraTexture", it, sampler)
         }
     }

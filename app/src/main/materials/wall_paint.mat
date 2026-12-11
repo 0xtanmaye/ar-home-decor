@@ -1,0 +1,179 @@
+// Repaints a real wall: the camera image's own light and shade on the wall, in a new colour or
+// pattern. Only where the pixel really is the wall: depth must see the wall there rather than
+// something in front of it or a room beyond, and the colour must be the wall's, which leaves out
+// what hangs flat on it (frames, switches, curtains) and sharpens the edges of things before it.
+material {
+    name : WallPaint,
+    parameters : [
+        {
+            type : samplerExternal,
+            name : cameraTexture
+        },
+        {
+            // ARCore depth image in metres (0 = no measurement).
+            type : sampler2d,
+            name : depthTexture,
+            precision : high
+        },
+        {
+            type : float,
+            name : depthEnabled
+        },
+        {
+            // Affine map from screen NDC (x, y, 1) to camera-image UV (also the depth image's).
+            type : float3,
+            name : uvFromNdcU
+        },
+        {
+            type : float3,
+            name : uvFromNdcV
+        },
+        {
+            // Linear RGB of the new paint, and of the pattern's second colour.
+            type : float3,
+            name : paintColor
+        },
+        {
+            type : float3,
+            name : secondColor
+        },
+        {
+            // See PaintPattern: 0 plain, 1 stripes, 2 diamonds, 3 bricks, 4 two-tone.
+            type : float,
+            name : pattern
+        },
+        {
+            // The wall's present colour as the camera sees it (linear RGB; see WallColor.kt).
+            type : float3,
+            name : wallColor
+        },
+        {
+            // Brightness the new paint gets where the wall has wallColor's brightness.
+            type : float,
+            name : light
+        }
+    ],
+    requires : [
+        uv0
+    ],
+    shadingModel : unlit,
+    blending : transparent,
+    culling : none,
+    depthWrite : false,
+    // uv0 is (metres along the wall, metres above the floor).
+    flipUV : false
+}
+
+fragment {
+    // How far (metres, plus a share of the distance) depth may put the wall from its plane.
+    // More is allowed behind it: depth on plain walls often falls short of them or beyond.
+    #define IN_FRONT_METRES 0.08
+    // Around the edges of things in front of the wall, depth blends from them to the wall. There
+    // this much is allowed where the colour says clearly that it is the wall.
+    #define IN_FRONT_WALL_COLOR_METRES 0.25
+    #define BEHIND_METRES 0.2
+    #define DEPTH_NOISE_PER_METRE 0.03
+
+    vec3 srgbToLinear(vec3 c) {
+        return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+    }
+
+    vec3 cameraAt(highp vec2 uv) {
+        return srgbToLinear(texture(materialParams_cameraTexture, uv).rgb);
+    }
+
+    // How far the colour is from the wall's: (difference in hue, brightness relative to it).
+    vec2 compareToWall(vec3 color) {
+        vec3 wall = materialParams.wallColor;
+        vec3 hue = color / max(color.r + color.g + color.b, 1e-4);
+        vec3 wallHue = wall / max(wall.r + wall.g + wall.b, 1e-4);
+        return vec2(distance(hue, wallHue), luminance(color) / max(luminance(wall), 1e-4));
+    }
+
+    // 1 where the colour is the wall's under more or less light.
+    float wallSeenByColor(vec2 compared) {
+        return (1.0 - smoothstep(0.06, 0.11, compared.x))
+            * smoothstep(0.12, 0.3, compared.y) * (1.0 - smoothstep(3.0, 4.5, compared.y));
+    }
+
+    // 1 where depth sees the wall, 0 where something covers it or it has ended. surelyWall is 1
+    // where the colour is so close to the wall's that it is most likely the wall.
+    float wallSeenByDepth(highp vec2 uv, highp vec3 viewPosition, highp vec3 normal, float surelyWall) {
+        highp float realDepth = textureLod(materialParams_depthTexture, uv, 0.0).r;
+        if (realDepth <= 0.0) {
+            return 1.0;
+        }
+        highp float wallDepth = -viewPosition.z;
+        // Distance of the real surface from the wall along its normal, positive in front.
+        highp float offset = (1.0 - realDepth / wallDepth) * abs(dot(viewPosition, normal));
+        highp float noise = DEPTH_NOISE_PER_METRE * wallDepth;
+        float allowed = mix(IN_FRONT_METRES, IN_FRONT_WALL_COLOR_METRES, surelyWall) + noise;
+        float uncovered = 1.0 - smoothstep(allowed, 1.6 * allowed, offset);
+        float notBeyond = 1.0 - smoothstep(BEHIND_METRES + noise, 1.6 * (BEHIND_METRES + noise), -offset);
+        return uncovered * notBeyond;
+    }
+
+    // 0..1 coverage of a line of the given half-width (metres) at distance d from it.
+    float lineAt(float d, float halfWidth) {
+        float blur = max(fwidth(d), 1e-4);
+        return 1.0 - smoothstep(halfWidth - blur, halfWidth + blur, d);
+    }
+
+    // Share of the second colour at a point on the wall, in metres. Patterns are life-size.
+    float patternAt(vec2 p) {
+        float kind = materialParams.pattern;
+        if (kind < 0.5) {
+            return 0.0;
+        }
+        if (kind < 1.5) {
+            // Stripes: 12 cm wide.
+            return lineAt(abs(fract(p.x / 0.24) - 0.5) * 0.24, 0.06);
+        }
+        if (kind < 2.5) {
+            // Diamonds: thin lines crossing every 30 cm.
+            vec2 d = vec2(p.x + p.y * 0.6, p.x - p.y * 0.6) / 0.3;
+            vec2 toLine = abs(fract(d) - 0.5) * 0.3;
+            return max(lineAt(toLine.x, 0.006), lineAt(toLine.y, 0.006));
+        }
+        if (kind < 3.5) {
+            // Bricks: 23 x 7.5 cm with 1 cm mortar, every other course shifted by half.
+            float course = floor(p.y / 0.075);
+            float shifted = p.x / 0.23 + 0.5 * mod(course, 2.0);
+            float toSide = (0.5 - abs(fract(shifted) - 0.5)) * 0.23;
+            float toBed = (0.5 - abs(fract(p.y / 0.075) - 0.5)) * 0.075;
+            float blur = max(fwidth(p.y), 1e-4);
+            return 1.0 - smoothstep(0.005 - blur, 0.005 + blur, min(toSide, toBed));
+        }
+        // Two-tone: the second colour up to 1.1 m.
+        float blur = max(fwidth(p.y), 1e-4);
+        return 1.0 - smoothstep(1.1 - blur, 1.1 + blur, p.y);
+    }
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec3 viewPosition = (getViewFromWorldMatrix() * vec4(getWorldPosition(), 1.0)).xyz;
+        highp vec3 normal = normalize(cross(dFdx(viewPosition), dFdy(viewPosition)));
+        float second = patternAt(getUV0());
+
+        highp vec3 ndc = vec3(getNormalizedViewportCoord().xy * 2.0 - 1.0, 1.0);
+        highp vec2 uv = vec2(dot(materialParams.uvFromNdcU, ndc), dot(materialParams.uvFromNdcV, ndc));
+        vec3 color = cameraAt(uv);
+        // The colour check looks at a small neighbourhood: single pixels are too noisy.
+        highp vec2 gap = 3.0 / vec2(textureSize(materialParams_cameraTexture, 0));
+        vec3 around = 0.2 * (color
+            + cameraAt(uv + vec2(gap.x, gap.y)) + cameraAt(uv + vec2(-gap.x, gap.y))
+            + cameraAt(uv + vec2(gap.x, -gap.y)) + cameraAt(uv + vec2(-gap.x, -gap.y)));
+
+        vec2 compared = compareToWall(around);
+        float mask = wallSeenByColor(compared);
+        if (materialParams.depthEnabled > 0.5) {
+            float surelyWall = (1.0 - smoothstep(0.025, 0.045, compared.x))
+                * smoothstep(0.45, 0.6, compared.y) * (1.0 - smoothstep(1.5, 1.8, compared.y));
+            mask *= wallSeenByDepth(uv, viewPosition, normal, surelyWall);
+        }
+
+        vec3 paint = mix(materialParams.paintColor, materialParams.secondColor, second);
+        float shade = luminance(color) / max(luminance(materialParams.wallColor), 1e-4);
+        material.baseColor = vec4(min(paint * shade * materialParams.light, vec3(1.0)) * mask, mask);
+    }
+}

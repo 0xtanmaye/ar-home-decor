@@ -11,7 +11,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,28 +83,37 @@ private fun DeviceCheckScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("AR Home Decor", style = MaterialTheme.typography.headlineMedium)
+    Column(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Spacer(Modifier.weight(1f))
+        Text("AR Home Decor", style = MaterialTheme.typography.displaySmall)
+        Text(
+            "See furniture at its real size and new paint on your walls, in your own room.",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Spacer(Modifier.weight(1f))
         val caps = capabilities
         if (caps == null) {
             CircularProgressIndicator()
-            Text("Checking device capabilities…")
+            Text("Checking what this phone can do…")
         } else {
-            Text("Device: ${caps.model}")
-            Text("Android ${caps.androidVersion} (API ${caps.apiLevel})")
-            Text("OpenGL ES ${caps.glEsVersion}")
-            Text("ARCore: ${caps.arCoreAvailability}")
-            Text("Depth API: ${describe(caps.depth)}")
-            Text("Mode: ${describe(caps.mode)}", style = MaterialTheme.typography.titleMedium)
             when (caps.mode) {
                 AppMode.LIVE_AR, AppMode.NEEDS_ARCORE_INSTALL -> Button(
                     onClick = { context.startActivity(Intent(context, ArActivity::class.java)) },
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     // ArActivity asks Play Store to install/update ARCore when needed.
                     Text(if (caps.mode == AppMode.LIVE_AR) "Start AR" else "Install ARCore and start")
                 }
                 AppMode.PHOTO_MODE -> Text("Photo mode will be available in a later version.")
                 AppMode.CHECKING -> Unit
+            }
+            Column {
+                for (line in listOf(
+                    "Mode: ${describe(caps.mode)}",
+                    "Depth API: ${describe(caps.depth)}",
+                    "ARCore: ${caps.arCoreAvailability}",
+                    "${caps.model}, Android ${caps.androidVersion} (API ${caps.apiLevel}), OpenGL ES ${caps.glEsVersion}",
+                )) Text(line, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

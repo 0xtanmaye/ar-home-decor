@@ -23,6 +23,19 @@ class ModelLoader(private val engine: Engine) {
         return asset
     }
 
+    /**
+     * Starts loading a model whose textures are decoded in the background. Call asyncUpdateLoad()
+     * on the returned loader every frame until its progress reaches 1, then destroy it.
+     */
+    fun beginLoad(context: Context, assetPath: String): Pair<FilamentAsset, ResourceLoader> {
+        val asset = checkNotNull(assetLoader.createAsset(context.readAssetToDirectBuffer(assetPath))) {
+            "Could not parse $assetPath"
+        }
+        val resources = ResourceLoader(engine)
+        resources.asyncBeginLoad(asset)
+        return asset to resources
+    }
+
     fun destroyAsset(asset: FilamentAsset) {
         assetLoader.destroyAsset(asset)
     }

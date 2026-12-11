@@ -1,0 +1,101 @@
+// Writes the real room's depth (from ARCore's depth image) into the depth buffer without drawing
+// anything, so that real objects hide the virtual furniture drawn after it.
+material {
+    name : RealDepth,
+    parameters : [
+        {
+            // ARCore depth image in metres (0 = no measurement).
+            type : sampler2d,
+            name : depthTexture,
+            precision : high
+        },
+        {
+            // Affine map from depth-image UV (u, v, 1) to screen NDC.
+            type : float3,
+            name : ndcFromUvX
+        },
+        {
+            type : float3,
+            name : ndcFromUvY
+        },
+        {
+            // The camera projection's (P[0][0], P[1][1], P[2][0], P[2][1]).
+            type : float4,
+            name : projectionScaleOffset
+        },
+        {
+            // How far the floor lies below the camera in metres, or 0 if no floor is known.
+            type : float,
+            name : cameraAboveFloor
+        }
+    ],
+    requires : [
+        uv0
+    ],
+    vertexDomain : device,
+    shadingModel : unlit,
+    blending : opaque,
+    culling : none,
+    colorWrite : false,
+    depthWrite : true,
+    // Keeps whichever is nearer: the real room or a virtual object already drawn.
+    depthCulling : true,
+    flipUV : false
+}
+
+fragment {
+    // Real surfaces are pushed back by this much, plus a share of their distance, before they
+    // hide anything: depth is noisy, and furniture stands right on the floor and against walls.
+    #define MARGIN_METRES 0.03
+    #define MARGIN_PER_METRE 0.025
+
+    // A surface facing up less than this above the floor is the floor itself, which depth
+    // misreads on glossy tiles (see LOW_TOP_HEIGHT_METRES in PlaneRenderer.kt).
+    #define LOW_TOP_HEIGHT 0.3
+    #define MIN_FACING_UP 0.71
+
+    // Orientation is measured between depth pixels this far to each side (as in plane.mat).
+    #define NORMAL_SPAN_PIXELS 3.0
+
+    // View-space position of the real surface at depth-image coordinate uv.
+    highp vec3 realPointAt(highp vec2 uv) {
+        highp float depth = textureLod(materialParams_depthTexture, uv, 0.0).r;
+        highp vec3 uvw = vec3(uv, 1.0);
+        highp vec2 ndc = vec2(dot(materialParams.ndcFromUvX, uvw), dot(materialParams.ndcFromUvY, uvw));
+        highp vec4 p = materialParams.projectionScaleOffset;
+        return vec3((ndc.x + p.z) / p.x, (ndc.y + p.w) / p.y, -1.0) * depth;
+    }
+
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(0.0);
+
+        highp vec2 uv = getUV0();
+        highp vec3 real = realPointAt(uv);
+        highp float depth = -real.z;
+        bool hides = depth > 0.0;
+
+        if (hides && materialParams.cameraAboveFloor > 0.0) {
+            highp mat3 worldFromView = mat3(getWorldFromViewMatrix());
+            highp float height = (worldFromView * real).y + materialParams.cameraAboveFloor;
+            if (height < MARGIN_METRES + MARGIN_PER_METRE * depth) {
+                hides = false;
+            } else if (height < LOW_TOP_HEIGHT) {
+                highp vec2 span = NORMAL_SPAN_PIXELS / vec2(textureSize(materialParams_depthTexture, 0));
+                highp vec3 alongU = realPointAt(uv + vec2(span.x, 0.0)) - realPointAt(uv - vec2(span.x, 0.0));
+                highp vec3 alongV = realPointAt(uv + vec2(0.0, span.y)) - realPointAt(uv - vec2(0.0, span.y));
+                highp vec3 normal = worldFromView * cross(alongU, alongV);
+                hides = abs(normal.y) < MIN_FACING_UP * length(normal);
+            }
+        }
+
+        // Filament's depth buffer is reversed: 0 is infinitely far away.
+        highp float stored = 0.0;
+        if (hides) {
+            highp float pushedBack = depth + MARGIN_METRES + MARGIN_PER_METRE * depth;
+            highp vec4 clip = getClipFromViewMatrix() * vec4(0.0, 0.0, -pushedBack, 1.0);
+            stored = clamp(clip.z / clip.w, 0.0, 1.0);
+        }
+        gl_FragDepth = stored;
+    }
+}

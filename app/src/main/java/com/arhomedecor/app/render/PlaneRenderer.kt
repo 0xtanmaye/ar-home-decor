@@ -366,6 +366,8 @@ class PlaneRenderer(
         var marked = 0
         for (wall in manualWalls) {
             if (wall.anchor.trackingState != TrackingState.TRACKING) continue
+            marked++
+            if (wall.paint != null) continue // shows its paint instead of a grid
             // Its outline is not ARCore's, so depth must confirm the wall everywhere.
             val mesh = meshes.getOrPut(wall) { createMesh(PlaneKind.WALL, fullCheckInside = true) }
             val feather = if (depthAvailable) DEPTH_FEATHER_METRES else FEATHER_METRES
@@ -377,7 +379,6 @@ class PlaneRenderer(
             show(mesh, wall.pose())
             bindInputs(mesh, null, nowNanos)
             visible += wall
-            marked++
         }
         counts = PlaneCounts(floors, raised.size, walls, ceilings, marked, furnitureSides)
         if (Log.isLoggable(EVENT_TAG, Log.INFO)) {
@@ -881,6 +882,7 @@ class PlaneRenderer(
                 .culling(false)
                 .castShadows(false)
                 .receiveShadows(false)
+                .layerMask(0xFF, GRID_LAYER)
                 .build(engine, mesh.entity)
             mesh.hasRenderable = true
             mesh.kind = kind
@@ -1126,6 +1128,9 @@ internal fun gridFromPlaneLocal(m: FloatArray, vertical: Boolean): FloatArray {
         m[13],
     )
 }
+
+/** Filament layer the grids are in, so that they can be hidden together (see ArRenderer.gridsVisible). */
+internal const val GRID_LAYER = 0x2
 
 /** Grid coordinates that are the outline's own (u, v), for outlines fixed to an anchor. */
 internal val OUTLINE_GRID = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f)

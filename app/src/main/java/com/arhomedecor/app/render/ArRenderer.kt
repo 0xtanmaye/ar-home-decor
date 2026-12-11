@@ -8,8 +8,6 @@ import android.view.SurfaceView
 import com.google.android.filament.ColorGrading
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
-import com.google.android.filament.IndirectLight
-import com.google.android.filament.LightManager
 import com.google.android.filament.Material
 import com.google.android.filament.Renderer
 import com.google.android.filament.SwapChain
@@ -28,7 +26,7 @@ import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 
 /**
- * Renders one AR frame: camera image, detected planes and placed models.
+ * Renders one AR frame: camera image, detected planes, wall paint, furniture and placed models.
  *
  * Must be created, used and destroyed on the main thread: the shared EGL context that ARCore
  * updates camera textures in is current there, and Filament's API is single-threaded.
@@ -57,6 +55,11 @@ class ArRenderer(
     private val planeMaterial = loadMaterial(context, "materials/plane.filamat")
     private val cameraBackground = CameraBackground(engine, backgroundMaterial)
     private val planeRenderer = PlaneRenderer(engine, scene, planeMaterial)
+    private val realDepthMaterial = loadMaterial(context, "materials/real_depth.filamat")
+    private val shadowMaterial = loadMaterial(context, "materials/floor_shadow.filamat")
+    private val paintMaterial = loadMaterial(context, "materials/wall_paint.filamat")
+    private val realDepth = RealDepth(engine, scene, realDepthMaterial)
+    private val paintRenderer = WallPaintRenderer(engine, scene, paintMaterial)
 
     /** Latest ARCore depth image; unavailable on devices or sessions without depth. */
     val depth = DepthTexture(engine)
@@ -74,8 +77,11 @@ class ArRenderer(
     private val referenceCube = PlacedModel(modelLoader.loadGlb(context, REFERENCE_CUBE_ASSET))
     private val wallMarker = PlacedModel(modelLoader.loadGlb(context, WALL_MARKER_ASSET))
 
-    private val sunEntity = EntityManager.get().create()
-    private val indirectLight: IndirectLight
+    private val furnitureRenderer = FurnitureRenderer(context, engine, scene, modelLoader, shadowMaterial)
+    private val roomLight = RoomLight(engine, scene)
+
+    /** Four samples a pixel where the phone can, for smooth furniture edges. */
+    private val multisampled = SwapChain.isMSAASwapChainSupported(engine, 4)
 
     private val projection = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -84,6 +90,16 @@ class ArRenderer(
     private val projectionDouble = DoubleArray(16)
     private val cameraModelMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
+
+    /** Maps screen NDC to camera-image and depth-image UV (see [ndcToUvAffine]). */
+    val ndcToUv: FloatArray get() = cameraBackground.ndcToUv
+
+    /** Whether the grids on detected surfaces are drawn. They are kept up to date either way. */
+    var gridsVisible = true
+        set(value) {
+            field = value
+            view.setVisibleLayers(GRID_LAYER, if (value) GRID_LAYER else 0)
+        }
 
     val planeCounts: PlaneCounts get() = planeRenderer.counts
 
@@ -130,25 +146,14 @@ class ArRenderer(
             colorGrading = ColorGrading.Builder().toneMapper(ToneMapper.Linear()).build(engine)
             view.setColorGrading(colorGrading)
         }
-        Log.i(TAG, "sRGB swap chain supported: $srgbSwapChain")
+        view.setVisibleLayers(GRID_LAYER, GRID_LAYER)
+        view.setShadowType(View.ShadowType.PCSS)
+        Log.i(TAG, "sRGB swap chain supported: $srgbSwapChain, 4x MSAA: $multisampled")
         // Light values below are in output units, not physical units.
         camera.setExposure(1f)
         renderer.setClearOptions(Renderer.ClearOptions().apply { clear = true })
 
         scene.addEntity(cameraBackground.entity)
-
-        LightManager.Builder(LightManager.Type.DIRECTIONAL)
-            .color(1f, 1f, 1f)
-            .intensity(SUN_INTENSITY)
-            .direction(0.3f, -1f, -0.5f)
-            .castShadows(false)
-            .build(engine, sunEntity)
-        scene.addEntity(sunEntity)
-        indirectLight = IndirectLight.Builder()
-            .irradiance(1, floatArrayOf(AMBIENT_INTENSITY, AMBIENT_INTENSITY, AMBIENT_INTENSITY))
-            .intensity(1f)
-            .build(engine)
-        scene.setIndirectLight(indirectLight)
 
         uiHelper.setRenderCallback(this)
         uiHelper.attachTo(surfaceView)
@@ -192,6 +197,7 @@ class ArRenderer(
         val walls: List<ManualWall>,
         /** How far each wall ARCore detected is drawn from where ARCore puts it (see PlaneRenderer.update). */
         val wallCorrections: Map<Plane, Float>,
+        val furniture: List<FurnitureItem>,
     )
 
     /** Draws the frame returned by the latest Session.update(). */
@@ -215,6 +221,13 @@ class ArRenderer(
 
         val measured = if (depth.available && rawDepth.update(frame)) rawDepth else null
         planeRenderer.update(session, frame, content.walls, content.wallCorrections, depth.available, measured, arCamera.pose, frameTimeNanos)
+        paintRenderer.update(content.walls, cameraBackground.currentTexture, depth, cameraBackground.ndcToUv)
+        roomLight.update(frame)
+        furnitureRenderer.update(content.furniture)
+        realDepth.update(
+            content.furniture.isNotEmpty(), depth, cameraBackground.ndcToUv, projection,
+            floorY?.let { arCamera.displayOrientedPose.ty() - it },
+        )
         referenceCube.place(content.referenceCubePose)
         wallMarker.place(content.wallMarkerPose)
 
@@ -257,6 +270,7 @@ class ArRenderer(
         swapChain?.let(engine::destroySwapChain)
         var flags = uiHelper.swapChainFlags
         if (srgbSwapChain) flags = flags or SwapChainFlags.CONFIG_SRGB_COLORSPACE
+        if (multisampled) flags = flags or SwapChainFlags.CONFIG_MSAA_4_SAMPLES
         swapChain = engine.createSwapChain(surface, flags)
     }
 
@@ -278,15 +292,19 @@ class ArRenderer(
         uiHelper.detach()
         referenceCube.destroy()
         wallMarker.destroy()
+        furnitureRenderer.destroy()
         modelLoader.destroy()
         planeRenderer.destroy()
+        paintRenderer.destroy()
+        realDepth.destroy()
+        roomLight.destroy()
         depth.destroy()
         cameraBackground.destroy()
         engine.destroyMaterial(planeMaterial)
+        engine.destroyMaterial(realDepthMaterial)
+        engine.destroyMaterial(shadowMaterial)
+        engine.destroyMaterial(paintMaterial)
         engine.destroyMaterial(backgroundMaterial)
-        engine.destroyIndirectLight(indirectLight)
-        engine.destroyEntity(sunEntity)
-        EntityManager.get().destroy(sunEntity)
         colorGrading?.let(engine::destroyColorGrading)
         engine.destroyRenderer(renderer)
         engine.destroyView(view)
@@ -310,8 +328,6 @@ class ArRenderer(
         private const val TAG = "ArRenderer"
         private const val NEAR_METRES = 0.05f
         private const val FAR_METRES = 30f
-        private const val SUN_INTENSITY = 2.2f
-        private const val AMBIENT_INTENSITY = 0.35f
         const val REFERENCE_CUBE_ASSET = "models/reference_cube_50cm.glb"
         const val WALL_MARKER_ASSET = "models/marker_4cm.glb"
         const val REFERENCE_CUBE_EDGE_METRES = 0.5f

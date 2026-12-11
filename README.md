@@ -4,6 +4,11 @@ An Android app that shows, through the phone camera and in real time, how furnit
 paint would look in a real room. Accuracy is the main goal.
 
 **What works in the current test builds**
+- **Furniture:** 12 pieces at their real size (sofas, chairs, tables, a bed, shelves and more),
+  placed with a tap, then moved and turned. They are lit to suit the room's brightness, cast a
+  shadow on the floor, and are hidden behind real objects that stand in front of them.
+- **Wall paint:** 10 colours and 5 patterns on a real wall, keeping the wall's own light and
+  shadows and leaving out most of what hangs on it or stands in front of it.
 - Live camera view with surfaces detected and drawn as see-through grids:
   - **cyan**: floor
   - **amber**: tables, beds and other raised surfaces
@@ -14,7 +19,8 @@ paint would look in a real room. Accuracy is the main goal.
 - An on-screen panel shows measurements such as camera height and how well the grids fit the
   real surfaces.
 
-Furniture placement and wall paint come in later versions.
+Furniture and paint are first versions: see the
+[known limitations](docs/testing-guide.md#known-limitations).
 
 **Contents**
 1. [What you need](#1-what-you-need)
@@ -264,10 +270,18 @@ be on the same Wi-Fi):
    as the camera moves.
 3. Grids appear on the surfaces it finds (colours as listed at the top). Grid edges fill in over a
    second or two as you look around.
-4. **Place cube** (default): tap the floor or a table to place the 50 cm reference cube.
-5. **Mark wall**: plain walls with no texture are not detected automatically. Tap the floor
-   exactly where it meets the wall, then tap a second point further along the same wall.
-6. The bottom of the screen always tells you what to do next, for example *"Move the phone more
+4. **Furniture** (default): choose a piece from the row at the bottom, then tap the floor where
+   it should stand. Drag it to move it; twist with two fingers or tap **Turn** to turn it. Tap
+   **Done** when it is right, or **Remove** to take it away. Tap a placed piece to change it again.
+5. **Paint**: choose a pattern and a colour, then tap a wall. Choosing another colour or pattern
+   and tapping the wall again repaints it. **Remove paint** clears it.
+6. **Mark wall**: for plain walls the app cannot find by itself. Tap the floor exactly where it
+   meets the wall, then tap a second point further along the same wall. The marked wall can then
+   be painted.
+7. **Cube**: tap the floor or a table to place the 50 cm reference cube, used to check sizes.
+8. At the top, **Grids** hides or shows the surface grids (hide them for a clean view of the
+   room), and **Measurements** opens the panel of measurements.
+9. The hint at the bottom of the screen always tells you what to do next, for example *"Move the phone more
    slowly"* or *"Too dark: turn on more lights"*.
 
 **[docs/testing-guide.md](docs/testing-guide.md)** covers the details: preparing a session, what
@@ -283,9 +297,9 @@ make one of these:
   settings panel), reproduce the problem, and stop.
 - **An AR session recording.** These can be replayed exactly on a development phone, which makes
   problems much easier to fix. Test builds record every AR session automatically, from the moment
-  the AR screen opens; the panel's **Session** line shows the time.
+  the AR screen opens; the **Session** line under **Measurements** shows the time.
   1. When something looks wrong, keep it in view for a few seconds and tap **Mark problem** at
-     the bottom of the screen. The session's recording is then kept, and the moment is marked in
+     the top of the screen. The session's recording is then kept, and the moment is marked in
      it.
   2. Carry on, or leave the AR screen. The recording is saved when you leave the AR screen (or
      after 5 minutes) as `session-<date>-<time>-marked.mp4`.
@@ -437,7 +451,8 @@ what is on screen, how much is drawn although this frame's depth sees something 
 much is hidden because it sees something standing in front, and how much it sees as a low surface
 facing up in front of a floor, which is taken for the floor itself, misjudged),
 `ArWalls` (each marked wall's fit from measured depth, a few times a second, and when it was moved
-onto the real wall; walls ARCore detected only when moved), `ArRecording`.
+onto the real wall; walls ARCore detected only when moved), `ArFurniture` (pieces placed),
+`ArPaint` (how each tapped wall was found, or why it was refused), `ArRecording`.
 
 ### Publishing a test build for the team
 
@@ -461,6 +476,11 @@ from different machines must uninstall first. Raise `versionCode`/`versionName` 
   `matc` from the official Filament release matching the app's Filament version and verifies its
   checksum. Re-run it after editing a material or changing the Filament version. The compiled
   files are committed, so building the app doesn't need `matc`.
+- The furniture models come from [Poly Haven](https://polyhaven.com/models) and are CC0 (public
+  domain). `python3 tools/fetch-furniture.py` downloads them, verifies their checksums, packs each
+  into one file with its origin on the floor, and draws its picture for the catalogue. The results
+  are committed, so building the app doesn't need this. New pieces go at the end of
+  `FURNITURE_CATALOG`, because session recordings refer to pieces by their position in it.
 - The 50 cm reference cube used for scale checks is generated with
   `python3 tools/make_reference_cube.py 0.5 app/src/main/assets/models/reference_cube_50cm.glb`.
 

@@ -31,6 +31,9 @@ class ManualWall(
     /** How far the wall has been moved along its [normal] (towards the viewer) from the taps. */
     var depthCorrectionMetres = 0f
 
+    /** New paint to show on the wall, instead of its grid. */
+    var paint: WallPaint? = null
+
     /** The wall's frame: the anchor's, moved by [depthCorrectionMetres] along the normal. */
     fun pose(): Pose {
         val c = depthCorrectionMetres
