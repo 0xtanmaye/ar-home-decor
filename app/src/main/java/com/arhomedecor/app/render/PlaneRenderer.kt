@@ -106,6 +106,12 @@ class PlaneRenderer(
 
     fun kindOf(plane: Plane): PlaneKind? = kinds[plane]
 
+    /** Pieces of floor shown at the height of the larger floor they belong to (see [floorLevels]). */
+    private var floorLevelOf: Map<Plane, Plane> = emptyMap()
+
+    /** Whether [plane] is a piece of floor that ARCore placed at another height than the floor it belongs to. */
+    fun isMisplacedFloor(plane: Plane): Boolean = plane in floorLevelOf
+
     /**
      * Whether measured depth has confirmed [plane] (a floor or raised surface) at world (x, z),
      * so that its grid is drawn there even beyond ARCore's outline.
@@ -277,7 +283,11 @@ class PlaneRenderer(
         }
         val previousKinds = kinds
         kinds = newKinds
-        floorY = nearestFloorY(upward, upwardInfo, cameraPose)
+        val outlines = upward.map { it.worldOutlineXz() }
+        val areas = FloatArray(upward.size) { polygonArea(outlines[it]) }
+        val levels = floorLevels(upwardInfo, areas, upward.map { newKinds.getValue(it) })
+        floorLevelOf = upward.indices.filter { levels[it] != it }.associate { upward[it] to upward[levels[it]] }
+        floorY = nearestFloorY(upward, upwardInfo, levels, cameraPose)
         if (measured != null) updateMeasuredLowTops(measured)
         ceilingY = tracked
             .filter { it.type == Plane.Type.HORIZONTAL_DOWNWARD_FACING }
@@ -286,8 +296,7 @@ class PlaneRenderer(
         // Pieces of a surface that ARCore hasn't merged into the larger plane covering them yet:
         // drawing both would show two misaligned grids until it does.
         val upwardFootprints = upward.mapIndexed { i, plane ->
-            val outline = plane.worldOutlineXz()
-            UpwardFootprint(upwardInfo[i].y, upwardInfo[i].x, upwardInfo[i].z, polygonArea(outline), outline)
+            UpwardFootprint(upwardInfo[levels[i]].y, plane.centerPose.tx(), plane.centerPose.tz(), areas[i], outlines[i])
         }
         val redundant = redundantPlanes(upwardFootprints, upward.map { newKinds.getValue(it) }).map { upward[it] }.toHashSet()
 
@@ -346,7 +355,15 @@ class PlaneRenderer(
                 applyKind(mesh.instance, kind, fullCheckInside = false)
                 mesh.kind = kind
             }
-            show(mesh, if (kind == PlaneKind.WALL) builtPose.movedAlongNormal(wallCorrections[plane] ?: 0f) else builtPose)
+            val level = floorLevelOf[plane]
+            show(
+                mesh,
+                when {
+                    kind == PlaneKind.WALL -> builtPose.movedAlongNormal(wallCorrections[plane] ?: 0f)
+                    level != null -> Pose(floatArrayOf(builtPose.tx(), level.centerPose.ty(), builtPose.tz()), builtPose.rotationQuaternion)
+                    else -> builtPose
+                },
+            )
             val surfaceCoverage = if (kind == PlaneKind.FLOOR || kind == PlaneKind.RAISED_SURFACE) coverage[plane] else null
             bindInputs(mesh, surfaceCoverage, nowNanos)
             visible += plane
@@ -563,7 +580,7 @@ class PlaneRenderer(
         planes.minByOrNull { hypot(x - it.x, z - it.z) - it.radius }?.y
 
     /** Height of the floor plane closest to the camera horizontally (its outline, not centre). */
-    private fun nearestFloorY(upward: List<Plane>, info: List<HorizontalPlaneInfo>, cameraPose: Pose): Float? {
+    private fun nearestFloorY(upward: List<Plane>, info: List<HorizontalPlaneInfo>, levels: IntArray, cameraPose: Pose): Float? {
         var bestY: Float? = null
         var bestGap = Float.MAX_VALUE
         upward.forEachIndexed { i, plane ->
@@ -571,7 +588,7 @@ class PlaneRenderer(
             val gap = maxOf(0f, hypot(cameraPose.tx() - info[i].x, cameraPose.tz() - info[i].z) - info[i].radius)
             if (gap < bestGap) {
                 bestGap = gap
-                bestY = info[i].y
+                bestY = info[levels[i]].y
             }
         }
         return bestY
@@ -941,7 +958,7 @@ class PlaneRenderer(
             val plane = key as? Plane ?: continue
             val kind = mesh.kind
             if (!mesh.inScene || (kind != PlaneKind.FLOOR && kind != PlaneKind.RAISED_SURFACE)) continue
-            val surfaceY = mesh.builtPose?.ty() ?: continue
+            val surfaceY = (floorLevelOf[plane]?.centerPose ?: mesh.builtPose)?.ty() ?: continue
             val planeCoverage = coverage[plane]
             val area = measureDrawnArea(
                 mesh.arcoreGridOutline,

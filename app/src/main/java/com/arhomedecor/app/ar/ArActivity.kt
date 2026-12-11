@@ -608,14 +608,17 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
      */
     private fun isHorizontalSurfaceHit(hit: HitResult): Boolean {
         val plane = hit.trackable as? Plane ?: return false
-        if (plane.type != Plane.Type.HORIZONTAL_UPWARD_FACING) return false
+        if (plane.type != Plane.Type.HORIZONTAL_UPWARD_FACING || renderer.isMisplacedFloor(plane)) return false
         return plane.isPoseInPolygon(hit.hitPose) || renderer.isConfirmedSurfaceAt(plane, hit.hitPose)
     }
 
-    /** Anywhere on a floor plane, even beyond its detected outline. */
+    /**
+     * Anywhere on a floor plane, even beyond its detected outline. Not on a piece of floor at the
+     * wrong height: the floor it belongs to is hit at the same spot, at the height it is shown at.
+     */
     private fun isFloorLevelHit(hit: HitResult): Boolean {
         val plane = hit.trackable as? Plane ?: return false
-        return renderer.planeKind(plane) == PlaneKind.FLOOR
+        return renderer.planeKind(plane) == PlaneKind.FLOOR && !renderer.isMisplacedFloor(plane)
     }
 
     private fun publishStatus(frame: Frame, camera: Camera, frameTimeNanos: Long) {

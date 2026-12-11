@@ -33,14 +33,19 @@ data class PlaneCounts(
     val furnitureSides: Int = 0,
 )
 
-/** Upward-facing planes within this height of their local floor count as floor. */
-internal const val FLOOR_TOLERANCE_METRES = 0.10f
+/**
+ * Upward-facing planes within this height of their local floor count as floor. ARCore often places
+ * a distant piece of floor 10–15 cm too high, and after losing its place up to 20 cm off; depth
+ * can't tell, as it reads a distant floor too high as well. Furniture is taller: seats, beds and
+ * low tables start at about 35 cm. This is halfway between the two.
+ */
+internal const val FLOOR_TOLERANCE_METRES = 0.25f
 
 /** Hysteresis: a floor must rise this far to become a raised surface... */
-internal const val FLOOR_EXIT_METRES = 0.14f
+internal const val FLOOR_EXIT_METRES = 0.28f
 
 /** ...and a raised surface must drop this low to become floor again. */
-internal const val FLOOR_ENTER_METRES = 0.07f
+internal const val FLOOR_ENTER_METRES = 0.22f
 
 /** Planes whose footprints come this close count as neighbours when finding the local floor. */
 internal const val NEIGHBOUR_GAP_METRES = 1.0f
@@ -92,7 +97,7 @@ internal fun localFloorReferences(planes: List<HorizontalPlaneInfo>, neighbourGa
     IntArray(planes.size) { i ->
         val plane = planes[i]
         val neighbours = planes.indices.filter { j ->
-            j == i || hypot(plane.x - planes[j].x, plane.z - planes[j].z) - plane.radius - planes[j].radius <= neighbourGap
+            j == i || plane.gapTo(planes[j]) <= neighbourGap
         }
         val depthSupported = neighbours.any { planes[it].confirmedArea >= MIN_CONFIRMED_AREA_SQUARE_METRES }
         var lowest = i
@@ -102,6 +107,10 @@ internal fun localFloorReferences(planes: List<HorizontalPlaneInfo>, neighbourGa
         }
         lowest
     }
+
+/** Horizontal distance between the two planes' outlines, taken as circles (negative: they overlap). */
+private fun HorizontalPlaneInfo.gapTo(other: HorizontalPlaneInfo): Float =
+    hypot(x - other.x, z - other.z) - radius - other.radius
 
 /** Whether measured depth supports this plane well enough to be [other]'s floor (see [localFloorReferences]). */
 private fun HorizontalPlaneInfo.canBeFloorOf(other: HorizontalPlaneInfo): Boolean =
@@ -130,6 +139,24 @@ internal fun classifyUpward(
         null -> FLOOR_TOLERANCE_METRES
     }
     return if (planeY - localFloorY <= threshold) PlaneKind.FLOOR else PlaneKind.RAISED_SURFACE
+}
+
+/**
+ * For each plane, the index of the one at whose height it is shown. That is itself, except for a
+ * piece of floor beside a larger one ([areas]) that it was judged to belong to: a home's floor is
+ * level, so of two heights at most one is right, and ARCore places the larger piece better.
+ */
+internal fun floorLevels(planes: List<HorizontalPlaneInfo>, areas: FloatArray, kinds: List<PlaneKind>): IntArray {
+    val levels = IntArray(planes.size) { i ->
+        if (kinds[i] != PlaneKind.FLOOR) return@IntArray i
+        planes.indices.filter { j ->
+            j != i && kinds[j] == PlaneKind.FLOOR && areas[j] > areas[i] &&
+                abs(planes[j].y - planes[i].y) <= FLOOR_EXIT_METRES && planes[i].gapTo(planes[j]) <= NEIGHBOUR_GAP_METRES
+        }.maxByOrNull { areas[it] } ?: i
+    }
+    // The larger piece may itself belong to a still larger one; areas only grow along the way.
+    for (i in levels.indices) while (levels[levels[i]] != levels[i]) levels[i] = levels[levels[i]]
+    return levels
 }
 
 /** Pieces of a surface within this height of a larger plane covering them are redundant... */

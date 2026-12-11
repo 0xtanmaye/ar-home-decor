@@ -109,6 +109,9 @@ class ArRenderer(
     /** How a tracked ARCore plane was classified in the last frame (null if not drawn). */
     fun planeKind(plane: Plane): PlaneKind? = planeRenderer.kindOf(plane)
 
+    /** Whether [plane] is a piece of floor shown at another height than ARCore gave it: the larger floor's. */
+    fun isMisplacedFloor(plane: Plane): Boolean = planeRenderer.isMisplacedFloor(plane)
+
     /**
      * Whether a floor or raised surface is drawn at [pose] beyond ARCore's outline of [plane],
      * because measured depth confirmed it there.

@@ -1,5 +1,6 @@
 package com.arhomedecor.app.render
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,6 +29,30 @@ class PlaneClassificationTest {
     @Test
     fun withARealFloorNearbyHeightAboveItDecides() {
         assertEquals(PlaneKind.RAISED_SURFACE, classifyUpward(deskY, floorY, wasFloor = null, floorMaxCameraHeight = 1.3f))
+    }
+
+    @Test
+    fun distantFloorPlacedTooHighIsStillFloorButALowTableIsNot() {
+        assertEquals(PlaneKind.FLOOR, classifyUpward(floorY + 0.15f, floorY, wasFloor = null, floorMaxCameraHeight = 1.3f))
+        assertEquals(PlaneKind.RAISED_SURFACE, classifyUpward(floorY + 0.35f, floorY, wasFloor = null, floorMaxCameraHeight = 1.3f))
+    }
+
+    @Test
+    fun misplacedFloorPieceTakesTheHeightOfTheLargestFloorBesideIt() {
+        val main = HorizontalPlaneInfo(floorY, 0f, 0f, radius = 1.5f)
+        val piece = HorizontalPlaneInfo(floorY + 0.12f, 2f, 0f, radius = 0.6f)
+        val smaller = HorizontalPlaneInfo(floorY + 0.2f, 3f, 0f, radius = 0.3f)
+        val nextRoom = HorizontalPlaneInfo(floorY - 0.1f, 9f, 0f, radius = 1f)
+        val seat = HorizontalPlaneInfo(floorY + 0.4f, 0f, 1f, radius = 0.3f)
+        val floor = PlaneKind.FLOOR
+        assertArrayEquals(
+            intArrayOf(0, 0, 0, 3, 4),
+            floorLevels(
+                listOf(main, piece, smaller, nextRoom, seat),
+                floatArrayOf(6f, 1f, 0.2f, 3f, 0.2f),
+                listOf(floor, floor, floor, floor, PlaneKind.RAISED_SURFACE),
+            ),
+        )
     }
 
     private val desk = RaisedFootprint(deskY, floatArrayOf(0f, 0f, 1.2f, 0f, 1.2f, 0.6f, 0f, 0.6f))

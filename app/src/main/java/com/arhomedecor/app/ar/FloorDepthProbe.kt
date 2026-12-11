@@ -1,7 +1,6 @@
 package com.arhomedecor.app.ar
 
 import com.arhomedecor.app.render.DepthTexture
-import com.arhomedecor.app.render.FLOOR_TOLERANCE_METRES
 import com.google.ar.core.Camera
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Frame
@@ -41,7 +40,7 @@ class FloorDepthProbe {
                 val plane = it.trackable as? Plane
                 plane != null &&
                     plane.type == Plane.Type.HORIZONTAL_UPWARD_FACING &&
-                    abs(it.hitPose.ty() - floorY) <= FLOOR_TOLERANCE_METRES &&
+                    abs(it.hitPose.ty() - floorY) <= SAME_FLOOR_METRES &&
                     plane.isPoseInPolygon(it.hitPose)
             } ?: continue
             val hitPoint = hit.hitPose.translation
@@ -69,6 +68,8 @@ class FloorDepthProbe {
     }
 
     private companion object {
+        /** Planes this close to the floor's height are pieces of the same floor. */
+        const val SAME_FLOOR_METRES = 0.10f
         const val COLUMNS = 8
         const val ROWS = 14
     }

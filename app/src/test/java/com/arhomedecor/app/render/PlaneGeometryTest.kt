@@ -173,12 +173,12 @@ class PlaneGeometryTest {
 
     @Test
     fun hysteresisStopsFlickerNearTheThreshold() {
-        // 11 cm above the local floor: a floor stays floor, a raised surface stays raised.
-        assertEquals(PlaneKind.FLOOR, classifyUpward(-1.29f, -1.40f, wasFloor = true))
-        assertEquals(PlaneKind.RAISED_SURFACE, classifyUpward(-1.29f, -1.40f, wasFloor = false))
+        // 25 cm above the local floor: a floor stays floor, a raised surface stays raised.
+        assertEquals(PlaneKind.FLOOR, classifyUpward(-1.15f, -1.40f, wasFloor = true))
+        assertEquals(PlaneKind.RAISED_SURFACE, classifyUpward(-1.15f, -1.40f, wasFloor = false))
         // Clear changes still switch.
-        assertEquals(PlaneKind.RAISED_SURFACE, classifyUpward(-1.20f, -1.40f, wasFloor = true))
-        assertEquals(PlaneKind.FLOOR, classifyUpward(-1.35f, -1.40f, wasFloor = false))
+        assertEquals(PlaneKind.RAISED_SURFACE, classifyUpward(-1.05f, -1.40f, wasFloor = true))
+        assertEquals(PlaneKind.FLOOR, classifyUpward(-1.25f, -1.40f, wasFloor = false))
     }
 }
 
