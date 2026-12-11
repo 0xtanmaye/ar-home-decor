@@ -22,6 +22,9 @@ paint would look in a real room. Accuracy is the main goal.
 Furniture and paint are first versions: see the
 [known limitations](docs/testing-guide.md#known-limitations).
 
+[docs/progress.md](docs/progress.md) covers the project's timeline, key decisions, results so far
+and what is left to do.
+
 **Contents**
 1. [What you need](#1-what-you-need)
 2. [Install the app on your phone](#2-install-the-app-on-your-phone)
