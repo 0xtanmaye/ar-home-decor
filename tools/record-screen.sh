@@ -3,7 +3,8 @@
 # frames) so behaviour over time, such as drift or flicker, can be reviewed as images.
 #
 # Only records this app: it refuses to start unless the app is in the foreground, and stops
-# early if another app comes to the foreground during the recording.
+# early if another app comes to the foreground during the recording. If a notification shows over
+# the app, the whole recording is deleted.
 #
 # Usage: tools/record-screen.sh <seconds (max 180)> <output-dir> [frames-per-second, default 2]
 set -euo pipefail
@@ -22,9 +23,13 @@ recorder=$!
 
 # Stop as soon as the app leaves the foreground, so nothing else on the phone is captured.
 stopped_early=""
+notified=""
 while kill -0 "$recorder" 2>/dev/null; do
     sleep 1
-    if [[ "$(foreground_package)" != "$app" ]]; then
+    if notification_showing; then
+        notified="yes"
+    fi
+    if [[ -n "$notified" || "$(foreground_package)" != "$app" ]]; then
         "$adb" shell pkill -INT screenrecord || true
         stopped_early="yes"
         break
@@ -32,6 +37,11 @@ while kill -0 "$recorder" 2>/dev/null; do
 done
 wait "$recorder" || true
 
+if [[ -n "$notified" ]]; then
+    "$adb" shell rm -f "$remote"
+    echo "Deleted the recording: a notification was showing over the app." >&2
+    exit 1
+fi
 "$adb" pull -q "$remote" "$out/recording.mp4"
 "$adb" shell rm -f "$remote"
 if [[ -n "$stopped_early" ]]; then
