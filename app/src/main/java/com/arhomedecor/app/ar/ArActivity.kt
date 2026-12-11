@@ -98,6 +98,10 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
     private val wallCorrections = HashMap<ManualWall, WallCorrection>()
     private var lastWallDepthTimestamp = -1L
 
+    /** For walls ARCore detected: readings so far, and how far each is drawn from ARCore's pose. */
+    private val detectedWallReadings = HashMap<Plane, WallCorrection>()
+    private val detectedWallCorrections = HashMap<Plane, Float>()
+
     // Feature points ARCore tracked in each frame since the last stats line (see countFeaturePoints).
     private var featurePointsTotal = 0L
     private var featurePointsMin = Int.MAX_VALUE
@@ -334,6 +338,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
             referenceCubePose = cubeAnchor?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose,
             wallMarkerPose = wallStartAnchor?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose,
             walls = walls,
+            wallCorrections = detectedWallCorrections,
         )
         renderer.render(activeSession, frame, frameTimeNanos, content)
         countFeaturePoints(frame, camera, frameTimeNanos)
@@ -639,8 +644,9 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
 
     /**
      * Measures marked walls against measured depth once per new measurement, for the panel's wall
-     * fit, and moves them onto the real walls (see [WallCorrection]). Only while ARCore tracks
-     * well: when it is unsure of the camera's position, depth lands in the wrong place too.
+     * fit, and moves them onto the real walls (see [WallCorrection]). Walls ARCore detected are
+     * moved the same way (see [measureDetectedWalls]). Only while ARCore tracks well: when it is
+     * unsure of the camera's position, depth lands in the wrong place too.
      */
     private fun measureWalls(camera: Camera) {
         val measuredDepth = renderer.measuredDepth
@@ -671,6 +677,35 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
                 ),
             )
             if (moved != null) wall.depthCorrectionMetres = moved
+        }
+        measureDetectedWalls(trackingWell)
+    }
+
+    /**
+     * Moves walls ARCore detected onto the real walls, as marked walls are: ARCore can place one
+     * in front of a plain wall, pulled forward by what stands before it (see [WallCorrection]).
+     */
+    private fun measureDetectedWalls(trackingWell: Boolean) {
+        val detected = renderer.detectedWalls
+        // A run of readings ends while tracking is poor or the wall isn't drawn, as for marked walls.
+        if (trackingWell) detectedWallReadings.keys.retainAll(detected.toHashSet()) else detectedWallReadings.clear()
+        // A correction is kept until ARCore drops the plane: a paused plane can come back.
+        detectedWallCorrections.keys.removeAll { it.trackingState == TrackingState.STOPPED || it.subsumedBy != null }
+        if (!trackingWell) return
+        val measured = wallProbe.measureDetected(renderer.measuredDepth, detected, detectedWallCorrections)
+        for ((plane, reading) in measured) {
+            val current = detectedWallCorrections[plane] ?: 0f
+            val moved = detectedWallReadings.getOrPut(plane) { WallCorrection(maxForwardMetres = 0f) }
+                .add(reading.offsetMetres, reading.inlierFraction, current) ?: continue
+            Log.i(
+                WALL_TAG,
+                String.format(
+                    Locale.US,
+                    "P%d fit=%+.3f samples=%d inliers=%.2f correction=%+.3f -> moved to %+.3f",
+                    renderer.planeId(plane), reading.offsetMetres, reading.samples, reading.inlierFraction, current, moved,
+                ),
+            )
+            detectedWallCorrections[plane] = moved
         }
     }
 

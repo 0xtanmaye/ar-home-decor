@@ -15,7 +15,7 @@ How to run the AR view so that results are reliable and repeatable.
 2. Hold the phone at chest height, pointing about 45° down at the floor 1–2 m ahead.
 3. **Move the phone sideways** slowly for 5–10 seconds: take a step, or sweep your arm. Turning on the spot isn't enough. ARCore judges distance from how the view shifts as the camera moves.
 4. Grid colours: **cyan** = floor, **amber** = tables/beds, **pink** = walls, **grey** = ceilings. The sides and fronts of beds, desks and cabinets are not shown (see *Known limitations*).
-5. **Walls:** stand 1–2 m away and sweep sideways along the wall, keeping edges, corners, switches or frames in view. Plain walls with no texture may not be detected; this is a known limitation of plane detection.
+5. **Walls:** stand 1–2 m away and sweep sideways along the wall, keeping edges, corners, switches or frames in view. Plain walls with no texture may not be detected; this is a known limitation of plane detection. Things standing in front of a wall, such as a laptop screen or cables on a desk, can make a detected wall appear in front of the real one. Keep the bare wall in view for a second or two: once measured depth agrees on where the wall is, the grid moves onto it, by up to 25 cm. As with marked walls, only the distance is corrected, not the direction.
 
 Avoid: fast movement, covering the camera, pointing only at one blank surface, mirrors and glass, people or pets walking through the view.
 

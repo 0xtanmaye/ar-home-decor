@@ -437,7 +437,7 @@ what is on screen, how much is drawn although this frame's depth sees something 
 much is hidden because it sees something standing in front, and how much it sees as a low surface
 facing up in front of a floor, which is taken for the floor itself, misjudged),
 `ArWalls` (each marked wall's fit from measured depth, a few times a second, and when it was moved
-onto the real wall), `ArRecording`.
+onto the real wall; walls ARCore detected only when moved), `ArRecording`.
 
 ### Publishing a test build for the team
 

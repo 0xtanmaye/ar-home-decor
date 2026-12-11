@@ -180,6 +180,10 @@ class PlaneRenderer(
     var planesOnMarkedWalls = 0
         private set
 
+    /** ARCore planes drawn as walls in the last update. */
+    var detectedWalls: List<Plane> = emptyList()
+        private set
+
     /**
      * [ndcToUv] maps screen NDC to depth-image UV (see [ndcToUvAffine]); [projection] is the
      * camera's column-major projection matrix. Pass [enabled] = false when there is no depth
@@ -203,11 +207,16 @@ class PlaneRenderer(
      *
      * ARCore refines planes almost every frame; outlines are rebuilt at most every
      * [REBUILD_INTERVAL_NANOS] per plane, since rebuilding allocates new GPU buffers.
+     *
+     * Walls ARCore detected are drawn moved along their normal by [wallCorrections] (metres,
+     * towards the side they face), where measured depth has found the real wall (see
+     * WallCorrection).
      */
     fun update(
         session: Session,
         frame: Frame,
         manualWalls: Collection<ManualWall>,
+        wallCorrections: Map<Plane, Float>,
         depthAvailable: Boolean,
         measured: RawDepthPoints?,
         cameraPose: Pose,
@@ -290,6 +299,7 @@ class PlaneRenderer(
         var walls = 0
         var ceilings = 0
         var furnitureSides = 0
+        val drawnWalls = ArrayList<Plane>()
 
         for (plane in tracked) {
             val pose = plane.centerPose
@@ -336,18 +346,22 @@ class PlaneRenderer(
                 applyKind(mesh.instance, kind, fullCheckInside = false)
                 mesh.kind = kind
             }
-            show(mesh, builtPose)
+            show(mesh, if (kind == PlaneKind.WALL) builtPose.movedAlongNormal(wallCorrections[plane] ?: 0f) else builtPose)
             val surfaceCoverage = if (kind == PlaneKind.FLOOR || kind == PlaneKind.RAISED_SURFACE) coverage[plane] else null
             bindInputs(mesh, surfaceCoverage, nowNanos)
             visible += plane
             when (kind) {
                 PlaneKind.FLOOR -> floors++
                 PlaneKind.RAISED_SURFACE -> raised += pose.ty() - (localFloorOf[plane] ?: pose.ty())
-                PlaneKind.WALL -> walls++
+                PlaneKind.WALL -> {
+                    walls++
+                    drawnWalls += plane
+                }
                 PlaneKind.CEILING -> ceilings++
                 PlaneKind.FURNITURE_SIDE -> Unit
             }
         }
+        detectedWalls = drawnWalls
 
         var marked = 0
         for (wall in manualWalls) {
@@ -433,7 +447,8 @@ class PlaneRenderer(
         planeIds.keys.removeAll { it.trackingState == TrackingState.STOPPED && it !in allPlanes }
     }
 
-    private fun idOf(plane: Plane): Int = planeIds.getOrPut(plane) { nextPlaneId++ }
+    /** The plane's short id in the log ("P<id>"). */
+    fun idOf(plane: Plane): Int = planeIds.getOrPut(plane) { nextPlaneId++ }
 
     private fun describe(
         plane: Plane,

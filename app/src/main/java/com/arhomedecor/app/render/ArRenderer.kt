@@ -112,6 +112,12 @@ class ArRenderer(
     /** ARCore wall detections hidden because they lie on a marked wall. */
     val planesOnMarkedWalls: Int get() = planeRenderer.planesOnMarkedWalls
 
+    /** ARCore planes drawn as walls in the last frame. */
+    val detectedWalls: List<Plane> get() = planeRenderer.detectedWalls
+
+    /** The plane's short id in the log ("P<id>"). */
+    fun planeId(plane: Plane): Int = planeRenderer.idOf(plane)
+
     init {
         view.setScene(scene)
         view.setCamera(camera)
@@ -184,6 +190,8 @@ class ArRenderer(
         val referenceCubePose: Pose?,
         val wallMarkerPose: Pose?,
         val walls: List<ManualWall>,
+        /** How far each wall ARCore detected is drawn from where ARCore puts it (see PlaneRenderer.update). */
+        val wallCorrections: Map<Plane, Float>,
     )
 
     /** Draws the frame returned by the latest Session.update(). */
@@ -206,7 +214,7 @@ class ArRenderer(
         }
 
         val measured = if (depth.available && rawDepth.update(frame)) rawDepth else null
-        planeRenderer.update(session, frame, content.walls, depth.available, measured, arCamera.pose, frameTimeNanos)
+        planeRenderer.update(session, frame, content.walls, content.wallCorrections, depth.available, measured, arCamera.pose, frameTimeNanos)
         referenceCube.place(content.referenceCubePose)
         wallMarker.place(content.wallMarkerPose)
 

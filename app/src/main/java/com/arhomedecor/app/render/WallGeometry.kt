@@ -38,6 +38,13 @@ class ManualWall(
     }
 }
 
+/**
+ * An ARCore plane's pose moved [metres] along the plane's normal (its local y axis), towards the
+ * side it faces: where a wall ARCore detected is drawn once measured depth has corrected it (see
+ * WallCorrection).
+ */
+fun Pose.movedAlongNormal(metres: Float): Pose = if (metres == 0f) this else compose(Pose.makeTranslation(0f, metres, 0f))
+
 internal class WallGeometry(
     val midpoint: FloatArray,
     val alongWall: FloatArray,
