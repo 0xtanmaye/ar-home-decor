@@ -88,7 +88,7 @@ Record every result in `docs/experiments/` with: date, room, lighting, phone, di
 
 Once surfaces or walls have been found, if the camera sees almost nothing to track (a plain wall up close, the ceiling), the hint warns *"Little detail in view: tracking may be lost…"*. Turn towards a corner, an edge or some furniture straight away: ARCore is then estimating the phone's position from its motion sensors alone, and loses its place within a second or two.
 
-ARCore sometimes loses its place, for example after fast movement or while pointed at a blank wall. It then starts a fresh map and puts everything found so far on hold, even though the panel still says `tracking`. The hint at the bottom then reads *"Lost track of part of the room…"*.
+ARCore sometimes loses its place, for example after fast movement or while pointed at a blank wall. It then starts a fresh map and puts everything found so far on hold, even though the panel still says `tracking`. The hint at the bottom then reads *"Lost track of part of the room…"*. When it finds its place again, it can put the floor 10–25 cm too low. The app then keeps the floor, and the furniture on it, where depth still measures it. Until the hint goes away, the floor grid can be patchy.
 
 - Point the camera back at an area you've already scanned and hold it there for a few seconds. When ARCore recognises it, the old surfaces and marks come back.
 - If they don't return after about 10 seconds of looking around the scanned area, reopen the AR screen and scan again.

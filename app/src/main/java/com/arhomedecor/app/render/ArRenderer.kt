@@ -112,6 +112,9 @@ class ArRenderer(
     /** Whether [plane] is a piece of floor shown at another height than ARCore gave it: the larger floor's. */
     fun isMisplacedFloor(plane: Plane): Boolean = planeRenderer.isMisplacedFloor(plane)
 
+    /** The height the floor [plane] is kept at, if ARCore slid it away from where it was measured. */
+    fun heldFloorY(plane: Plane): Float? = planeRenderer.heldFloorY(plane)
+
     /**
      * Whether a floor or raised surface is drawn at [pose] beyond ARCore's outline of [plane],
      * because measured depth confirmed it there.

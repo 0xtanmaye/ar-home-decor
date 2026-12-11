@@ -4,16 +4,19 @@ import android.util.Log
 import com.arhomedecor.app.render.FURNITURE_CATALOG
 import com.arhomedecor.app.render.FurnitureItem
 import com.arhomedecor.app.render.FurnitureModel
+import com.google.ar.core.Anchor
 import com.google.ar.core.HitResult
+import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import java.util.Locale
 import kotlin.math.atan2
 
 /**
  * The furniture in the room and what the user does with it. Pieces stand on detected surfaces at
- * their real size, so they can be moved and turned but not resized.
+ * their real size, so they can be moved and turned but not resized. [heldFloorY] gives the height
+ * of a floor that is kept elsewhere than ARCore has it (see PlaneRenderer.heldFloorY).
  */
-class FurnitureEditor {
+class FurnitureEditor(private val heldFloorY: (Plane) -> Float?) {
     private val placed = ArrayList<FurnitureItem>()
     val items: List<FurnitureItem> get() = placed
 
@@ -41,9 +44,9 @@ class FurnitureEditor {
             return
         }
         if (hit == null || placed.size >= MAX_ITEMS) return
-        val at = hit.hitPose
-        val yaw = atan2(view.origin[0] - at.tx(), view.origin[2] - at.tz())
-        val item = FurnitureItem(model, uprightAnchor(hit), yaw)
+        val at = standingPoint(view, hit)
+        val yaw = atan2(view.origin[0] - at[0], view.origin[2] - at[2])
+        val item = FurnitureItem(model, uprightAnchor(view, hit), hit.trackable as? Plane, yaw)
         placed += item
         selected = item
         chosen = null
@@ -59,13 +62,17 @@ class FurnitureEditor {
     }
 
     /** Moves the selected piece; [hitAt] finds the surface at a position on the screen. */
-    fun drag(x: Float, y: Float, hitAt: (Float, Float) -> HitResult?) {
+    fun drag(view: ScreenView, x: Float, y: Float, hitAt: (Float, Float) -> HitResult?) {
         val item = selected ?: return
         val offset = dragOffset ?: return
         val hit = hitAt(x + offset[0], y + offset[1]) ?: return
         item.anchor.detach()
-        item.anchor = uprightAnchor(hit)
+        item.anchor = uprightAnchor(view, hit)
+        item.surface = hit.trackable as? Plane
     }
+
+    /** Keeps pieces on their floors where those are kept elsewhere than ARCore has them. */
+    fun followFloors() = placed.forEach { item -> item.floorY = item.surface?.let(heldFloorY) }
 
     fun turn(radians: Float) {
         selected?.let { it.yaw += radians }
@@ -98,7 +105,19 @@ class FurnitureEditor {
     }
 
     /** On the surface, so that the piece follows ARCore's refinements of it, but not turned like it. */
-    private fun uprightAnchor(hit: HitResult) = hit.trackable.createAnchor(Pose.makeTranslation(hit.hitPose.translation))
+    private fun uprightAnchor(view: ScreenView, hit: HitResult): Anchor =
+        hit.trackable.createAnchor(Pose.makeTranslation(standingPoint(view, hit)))
+
+    /**
+     * Where a piece put at [hit] is anchored: under the finger. On a floor kept at another height
+     * than ARCore has it, that is where the finger's ray meets the floor as shown, but at ARCore's
+     * height, so that the piece is right again when ARCore puts the floor back.
+     */
+    private fun standingPoint(view: ScreenView, hit: HitResult): FloatArray {
+        val at = hit.hitPose.translation
+        val shownY = (hit.trackable as? Plane)?.let(heldFloorY) ?: return at
+        return pointAtHeight(view.origin, at, shownY).also { it[1] = at[1] }
+    }
 
     private companion object {
         const val TAG = "ArFurniture"
@@ -106,4 +125,11 @@ class FurnitureEditor {
         /** ARCore slows down with many anchors, and phones with many models. */
         const val MAX_ITEMS = 15
     }
+}
+
+/** Where the line from [eye] through [point] reaches height [y], or [point] if it doesn't get there. */
+internal fun pointAtHeight(eye: FloatArray, point: FloatArray, y: Float): FloatArray {
+    val t = (y - eye[1]) / (point[1] - eye[1])
+    if (!t.isFinite() || t <= 0f) return point.copyOf()
+    return FloatArray(3) { eye[it] + (point[it] - eye[it]) * t }
 }

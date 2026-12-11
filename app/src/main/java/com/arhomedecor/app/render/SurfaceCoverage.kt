@@ -139,6 +139,27 @@ class SurfaceCoverage {
     }
 
     /**
+     * The height most of the confirmed area was last measured at (give or take
+     * [COVERAGE_SUPPORT_HEIGHT_METRES]), or null if nothing is confirmed.
+     */
+    fun measuredHeight(): Float? {
+        if (confirmedAtMillimetres.isEmpty()) return null
+        val heights = confirmedAtMillimetres.values.toIntArray().apply { sort() }
+        val span = 2 * toMillimetres(COVERAGE_SUPPORT_HEIGHT_METRES)
+        var first = 0
+        var bestFirst = 0
+        var bestCount = 0
+        for (last in heights.indices) {
+            while (heights[last] - heights[first] > span) first++
+            if (last - first + 1 > bestCount) {
+                bestCount = last - first + 1
+                bestFirst = first
+            }
+        }
+        return heights[bestFirst + bestCount / 2] / 1000f
+    }
+
+    /**
      * Adds one frame of measurements: [count] world points in [points] (x, y, z triples) seen
      * from [camera] (x, y, z), against a surface at height [surfaceY].
      *

@@ -55,6 +55,37 @@ class PlaneClassificationTest {
         )
     }
 
+    /** Adds [frames] frames of 100 measured points of floor at [y], to a floor that had been measured at [floorY]. */
+    private fun FloorSlide.see(y: Float, arCoreY: Float, frames: Int = 1) {
+        val points = FloatArray(300) { i -> if (i % 3 == 1) y else i * 0.01f }
+        repeat(frames) { observe(points, 100, BooleanArray(100), measuredY = floorY, arCoreY = arCoreY) }
+    }
+
+    @Test
+    fun floorThatSlidAfterATrackingLossIsKeptWhereItIsStillMeasured() {
+        val slide = FloorSlide()
+        val arCoreY = floorY - 0.2f
+        slide.see(floorY + 0.05f, arCoreY) // too few points yet to tell
+        assertFalse(slide.held)
+        slide.see(floorY + 0.05f, arCoreY, frames = 5) // the real floor, with depth's own error
+        assertTrue(slide.held)
+        slide.see(deskY, arCoreY, frames = 50) // the floor is out of view: nothing new to go by
+        assertTrue(slide.held)
+    }
+
+    @Test
+    fun floorIsFollowedWhenARCoreMovedItsWholeMap() {
+        val slide = FloorSlide()
+        val arCoreY = floorY - 0.2f
+        slide.see(arCoreY - 0.02f, arCoreY, frames = 10)
+        assertFalse(slide.held)
+        // Also when that happens while the floor is being kept.
+        slide.see(floorY, arCoreY, frames = 30)
+        assertTrue(slide.held)
+        slide.see(arCoreY, arCoreY, frames = 15)
+        assertFalse(slide.held)
+    }
+
     private val desk = RaisedFootprint(deskY, floatArrayOf(0f, 0f, 1.2f, 0f, 1.2f, 0.6f, 0f, 0.6f))
 
     /** A vertical panel along the desk's front edge (z = 0), from [bottom] to [top]. */

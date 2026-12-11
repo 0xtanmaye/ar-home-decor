@@ -74,7 +74,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
     /** User actions waiting for the next frame (see [UserAction]). */
     private val pendingActions = ArrayDeque<UserAction>()
     private var mode = PlacementMode.FURNITURE
-    private val furniture = FurnitureEditor()
+    private val furniture = FurnitureEditor(heldFloorY = { renderer.heldFloorY(it) })
     private lateinit var painter: WallPainter
     private var paintColor = 0
     private var paintPattern = 0
@@ -368,6 +368,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
         lastFrameNanos = frameTimeNanos
         val camera = frame.camera
         handleActions(activeSession, frame, camera)
+        furniture.followFloors()
         val content = ArRenderer.Content(
             referenceCubePose = cubeAnchor?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose,
             wallMarkerPose = wallStartAnchor?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose,
@@ -439,7 +440,7 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
                     furniture.startDrag(ScreenView(camera), action.x, action.y)
                 }
                 is UserAction.Drag -> if (camera.trackingState == TrackingState.TRACKING) {
-                    furniture.drag(action.x, action.y) { x, y -> furnitureSpot(frame, x * viewportWidth, y * viewportHeight) }
+                    furniture.drag(ScreenView(camera), action.x, action.y) { x, y -> furnitureSpot(frame, x * viewportWidth, y * viewportHeight) }
                 }
                 is UserAction.Turn -> furniture.turn(action.radians)
                 UserAction.RemoveFurniture -> furniture.removeSelected()
@@ -507,8 +508,9 @@ class ArActivity : ComponentActivity(), Choreographer.FrameCallback {
      */
     private fun markWallPoint(session: Session, frame: Frame, camera: Camera, x: Float, y: Float) {
         val hit = frame.hitTest(x, y).firstOrNull(::isFloorLevelHit) ?: return
-        val floorY = hit.hitPose.ty()
-        val point = hit.hitPose.translation
+        val heldY = (hit.trackable as? Plane)?.let(renderer::heldFloorY)
+        val point = hit.hitPose.translation.let { if (heldY == null) it else pointAtHeight(ScreenView(camera).origin, it, heldY) }
+        val floorY = point[1]
         val start = wallStartAnchor
         if (start == null) {
             wallStartAnchor = session.createAnchor(Pose.makeTranslation(point))

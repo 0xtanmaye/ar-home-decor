@@ -198,6 +198,7 @@ class SurfaceCoverageTest {
         // though the cell stays confirmed.
         assertEquals(0f, coverage.confirmedAreaAt(-0.15f), 0f)
         assertEquals(cell, coverage.confirmedArea, 1e-9f)
+        assertEquals(0f, coverage.measuredHeight()!!, 1e-6f)
     }
 
     @Test

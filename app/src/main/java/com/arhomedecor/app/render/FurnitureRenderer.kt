@@ -12,6 +12,7 @@ import com.google.android.filament.VertexBuffer
 import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.ResourceLoader
 import com.google.ar.core.Anchor
+import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import com.google.ar.core.TrackingState
 import kotlin.math.abs
@@ -24,12 +25,17 @@ internal const val FURNITURE_CHANNEL = 4
 
 /**
  * A piece of furniture in the room. Its [anchor] stands on the surface with no rotation of its
- * own, so the piece stays upright; [yaw] turns it about the vertical, in radians.
+ * own, so the piece stays upright; [yaw] turns it about the vertical, in radians. [surface] is the
+ * plane it was put on.
  */
-class FurnitureItem(val model: FurnitureModel, var anchor: Anchor, var yaw: Float) {
+class FurnitureItem(val model: FurnitureModel, var anchor: Anchor, var surface: Plane?, var yaw: Float) {
+    /** The height of its floor, where that is kept elsewhere than ARCore has it, and so the anchor too. */
+    var floorY: Float? = null
+
     /** Where it stands, or null while ARCore has lost the spot. */
-    fun pose(): Pose? = anchor.takeIf { it.trackingState == TrackingState.TRACKING }
-        ?.pose?.compose(Pose.makeRotation(0f, sin(yaw / 2), 0f, cos(yaw / 2)))
+    fun pose(): Pose? = anchor.takeIf { it.trackingState == TrackingState.TRACKING }?.pose
+        ?.let { Pose(floatArrayOf(it.tx(), floorY ?: it.ty(), it.tz()), it.rotationQuaternion) }
+        ?.compose(Pose.makeRotation(0f, sin(yaw / 2), 0f, cos(yaw / 2)))
 }
 
 /** Draws placed furniture, with its shadow on the surface it stands on. */

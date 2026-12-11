@@ -141,6 +141,52 @@ internal fun classifyUpward(
     return if (planeY - localFloorY <= threshold) PlaneKind.FLOOR else PlaneKind.RAISED_SURFACE
 }
 
+/** A floor this far from where depth had measured it has slid, not been refined (see [FloorSlide]). */
+internal const val FLOOR_SLIDE_METRES = 0.1f
+
+/**
+ * Whether a floor that ARCore moved after losing its place is still where depth had measured it.
+ *
+ * When ARCore finds its place again it can slide a floor 10–25 cm away from the real one within
+ * seconds. It can also move its whole map by as much, camera included, and then the floor really
+ * is at the new height. Only what is measured now tells the two apart, so the latest measured
+ * points vote for the height they lie nearer to: the old one or ARCore's. Smaller moves are
+ * ARCore's normal refinements, which are better than depth's own error on glossy floors.
+ */
+internal class FloorSlide {
+    private var votesForMeasured = 0f
+    private var votesForArCore = 0f
+
+    /** Whether the floor is to be kept at the height it was measured at. */
+    var held = false
+        private set
+
+    /** Adds a frame of [points] (x, y, z triples; those marked [steep] are not floor). */
+    fun observe(points: FloatArray, count: Int, steep: BooleanArray, measuredY: Float, arCoreY: Float) {
+        votesForMeasured *= VOTE_KEPT_PER_FRAME
+        votesForArCore *= VOTE_KEPT_PER_FRAME
+        val heights = minOf(measuredY, arCoreY) - FLOOR_SLIDE_METRES..maxOf(measuredY, arCoreY) + FLOOR_SLIDE_METRES
+        for (i in 0 until count) {
+            val y = points[i * 3 + 1]
+            if (steep[i] || y !in heights) continue
+            if (abs(y - measuredY) < abs(y - arCoreY)) votesForMeasured++ else votesForArCore++
+        }
+        if (votesForMeasured + votesForArCore < MIN_VOTES) return // the floor is hardly in view
+        held = votesForMeasured > votesForArCore * (if (held) 1f else CLEAR_MAJORITY)
+    }
+
+    fun describe(): String = "votes=${votesForMeasured.toInt()}:${votesForArCore.toInt()}"
+
+    private companion object {
+        /** Depth is measured about 10 times a second, so votes fade within a second or two. */
+        const val VOTE_KEPT_PER_FRAME = 0.9f
+        const val MIN_VOTES = 200f
+
+        /** To start keeping the floor; a floor that really slid gets hardly any votes at its new height. */
+        const val CLEAR_MAJORITY = 4f
+    }
+}
+
 /**
  * For each plane, the index of the one at whose height it is shown. That is itself, except for a
  * piece of floor beside a larger one ([areas]) that it was judged to belong to: a home's floor is
